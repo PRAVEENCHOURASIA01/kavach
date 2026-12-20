@@ -1,0 +1,7 @@
+error[E0401]: unknown permission key `process_spawn`
+ --> e0401-unknown-key.toml:6:1
+  |
+6 | process_spawn = true
+  | ^^^^^^^^^^^^^
+  = help: the permission keys are fs_read, fs_write, net_connect, env_read, clock, random, stdout, stdin
+

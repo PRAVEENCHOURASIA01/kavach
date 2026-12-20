@@ -1,0 +1,7 @@
+type Logger = fn(Str) -> Unit needs stdout;
+
+fn run(log: Logger) -> Unit {
+    log("quiet?");
+}
+
+fn main() -> Unit {}

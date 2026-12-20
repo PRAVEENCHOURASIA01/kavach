@@ -1,0 +1,6 @@
+error[E0401]: kavach.toml is not valid TOML: invalid basic string, expected `"`
+ --> e0401-bad-toml.toml:2:15
+  |
+2 | name = "golden
+  |               ^
+

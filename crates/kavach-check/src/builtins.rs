@@ -1,4 +1,5 @@
 use crate::types::{Subst, Ty};
+use kavach_perm::Kind;
 
 pub const MODULES: &[&str] = &[
     "fs", "net", "env", "clock", "random", "stdout", "stdin", "str", "list", "map", "int",
@@ -33,7 +34,7 @@ pub enum Constraint {
 pub struct BuiltinSig {
     pub params: Vec<Ty>,
     pub ret: Ty,
-    pub permission: Option<&'static str>,
+    pub permission: Option<Kind>,
     pub checked_arg: Option<usize>,
     pub constraints: Vec<(Constraint, Ty)>,
 }
@@ -88,12 +89,7 @@ fn sig(params: Vec<Ty>, ret: Ty) -> BuiltinSig {
     }
 }
 
-fn effect(
-    params: Vec<Ty>,
-    ret: Ty,
-    permission: &'static str,
-    checked_arg: Option<usize>,
-) -> BuiltinSig {
+fn effect(params: Vec<Ty>, ret: Ty, permission: Kind, checked_arg: Option<usize>) -> BuiltinSig {
     BuiltinSig {
         params,
         ret,
@@ -150,31 +146,31 @@ pub fn lookup(module: &str, name: &str, subst: &mut Subst) -> Option<BuiltinSig>
             s.constraints.push((Constraint::MapKey, k));
             s
         }
-        ("fs", "read_text") => effect(vec![Str], io(Str), "fs.read", Some(0)),
-        ("fs", "exists" | "is_dir") => effect(vec![Str], io(Bool), "fs.read", Some(0)),
-        ("fs", "list_dir") => effect(vec![Str], io(Ty::list(Str)), "fs.read", Some(0)),
+        ("fs", "read_text") => effect(vec![Str], io(Str), Kind::FsRead, Some(0)),
+        ("fs", "exists" | "is_dir") => effect(vec![Str], io(Bool), Kind::FsRead, Some(0)),
+        ("fs", "list_dir") => effect(vec![Str], io(Ty::list(Str)), Kind::FsRead, Some(0)),
         ("fs", "write_text" | "append_text") => {
-            effect(vec![Str, Str], io(Unit), "fs.write", Some(0))
+            effect(vec![Str, Str], io(Unit), Kind::FsWrite, Some(0))
         }
-        ("fs", "create_dir" | "remove_file") => effect(vec![Str], io(Unit), "fs.write", Some(0)),
+        ("fs", "create_dir" | "remove_file") => effect(vec![Str], io(Unit), Kind::FsWrite, Some(0)),
         ("net", "http_get") => effect(
             vec![Str],
             io(Ty::Named("HttpResponse".into())),
-            "net.connect",
+            Kind::NetConnect,
             Some(0),
         ),
         ("net", "http_post") => effect(
             vec![Str, Str],
             io(Ty::Named("HttpResponse".into())),
-            "net.connect",
+            Kind::NetConnect,
             Some(0),
         ),
-        ("env", "get") => effect(vec![Str], Ty::option(Str), "env.read", Some(0)),
-        ("clock", "now_ms" | "monotonic_ms") => effect(vec![], Int, "clock", None),
-        ("random", "int") => effect(vec![Int, Int], Int, "random", None),
-        ("stdout", "print" | "println") => effect(vec![Str], Unit, "stdout", None),
-        ("stdin", "read_line") => effect(vec![], Ty::option(Str), "stdin", None),
-        ("stdin", "read_all") => effect(vec![], Str, "stdin", None),
+        ("env", "get") => effect(vec![Str], Ty::option(Str), Kind::EnvRead, Some(0)),
+        ("clock", "now_ms" | "monotonic_ms") => effect(vec![], Int, Kind::Clock, None),
+        ("random", "int") => effect(vec![Int, Int], Int, Kind::Random, None),
+        ("stdout", "print" | "println") => effect(vec![Str], Unit, Kind::Stdout, None),
+        ("stdin", "read_line") => effect(vec![], Ty::option(Str), Kind::Stdin, None),
+        ("stdin", "read_all") => effect(vec![], Str, Kind::Stdin, None),
         _ => return None,
     };
     Some(s)

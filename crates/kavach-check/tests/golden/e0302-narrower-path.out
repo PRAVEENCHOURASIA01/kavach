@@ -1,0 +1,9 @@
+error[E0302]: main calls load_all, which needs fs.read("./data"), but the needs clause of main does not cover it
+ --> e0302-narrower-path.kv:6:20
+  |
+6 |     stdout.println(load_all()?);
+  |                    ^^^^^^^^^^
+  = call chain: main -> load_all
+  = missing: fs.read("./data")
+  = help: add fs.read("./data") to the needs clause of main, or remove the call
+

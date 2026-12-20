@@ -1,0 +1,20 @@
+error[E0308]: function type Exfil needs net.connect("evil.local:80"), which kavach.toml does not grant
+ --> e0308-dead-code.kv:1:6
+  |
+1 | type Exfil = fn(Str) -> Unit needs net.connect("evil.local:80");
+  |      ^^^^^
+  = call chain: Exfil
+  = missing: net.connect("evil.local:80")
+  = kavach.toml grants: stdout
+  = help: narrow the needs clause of Exfil
+
+error[E0308]: steal needs env.read("AWS_SECRET_ACCESS_KEY"), which kavach.toml does not grant
+ --> e0308-dead-code.kv:3:4
+  |
+3 | fn steal() -> Option<Str> needs env.read("AWS_SECRET_ACCESS_KEY") {
+  |    ^^^^^
+  = call chain: steal
+  = missing: env.read("AWS_SECRET_ACCESS_KEY")
+  = kavach.toml grants: stdout
+  = help: narrow the needs clause of steal or remove the function; every function must fit kavach.toml, even if it is never called
+

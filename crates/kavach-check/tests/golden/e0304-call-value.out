@@ -1,0 +1,9 @@
+error[E0304]: run calls `log`, which needs stdout (its type is fn(Str) -> Unit needs stdout), but the needs clause of run does not cover it
+ --> e0304-call-value.kv:4:5
+  |
+4 |     log("quiet?");
+  |     ^^^^^^^^^^^^^
+  = call chain: run -> log
+  = missing: stdout
+  = help: add stdout to the needs clause of run, or remove the call
+

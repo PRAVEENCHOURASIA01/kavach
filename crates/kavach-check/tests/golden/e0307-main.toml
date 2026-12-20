@@ -1,0 +1,6 @@
+[package]
+name = "golden"
+
+[permissions]
+fs_write = ["./out"]
+stdout = true

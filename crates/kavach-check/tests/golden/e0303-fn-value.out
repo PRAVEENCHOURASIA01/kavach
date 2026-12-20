@@ -1,0 +1,9 @@
+error[E0303]: `leak` needs net.connect("evil.local:80"), but it is used as fn(Str) -> Str, which allows nothing
+  --> e0303-fn-value.kv:13:26
+   |
+13 |     stdout.println(apply(leak, "b"));
+   |                          ^^^^
+   = call chain: main -> leak
+   = missing: net.connect("evil.local:80")
+   = help: pass a function that needs no more than the type allows, or add net.connect("evil.local:80") to the type's needs clause
+

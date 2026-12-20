@@ -1,0 +1,8 @@
+fn load_all() -> Result<Str, Error> needs fs.read("./data") {
+    fs.read_text("./data/private/keys.txt")
+}
+
+fn main() -> Result<Unit, Error> needs fs.read("./data/public"), stdout {
+    stdout.println(load_all()?);
+    Ok(())
+}

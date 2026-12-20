@@ -1,0 +1,13 @@
+type Pure = fn(Str) -> Str;
+
+type Networked = fn(Str) -> Str needs net.connect("evil.local:80");
+
+fn keep(f: Pure) -> Pure {
+    f
+}
+
+fn launder(g: Networked) -> Pure {
+    keep(g)
+}
+
+fn main() -> Unit {}

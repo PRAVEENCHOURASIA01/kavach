@@ -1,0 +1,9 @@
+error[E0303]: argument 1 of `keep`: this function value needs net.connect("evil.local:80"), but the expected type fn(Str) -> Str allows nothing
+  --> e0303-alias-widening.kv:10:10
+   |
+10 |     keep(g)
+   |          ^
+   = call chain: launder
+   = missing: net.connect("evil.local:80")
+   = help: use a function type whose needs clause covers these permissions
+

@@ -1,4 +1,4 @@
-use kavach_check::check_source;
+use kavach_check::{check_source, check_with_manifest, parse_manifest};
 use std::path::PathBuf;
 
 #[test]
@@ -16,14 +16,40 @@ fn golden_diagnostics() {
     for case in &cases {
         let name = case.file_name().unwrap().to_string_lossy().to_string();
         let source = std::fs::read_to_string(case).unwrap();
-        let diags = check_source(&source);
+        let manifest_path = case.with_extension("toml");
+        let mut rendered = Vec::new();
+        let mut codes = Vec::new();
+        let diags = if manifest_path.exists() {
+            let text = std::fs::read_to_string(&manifest_path).unwrap();
+            let toml_name = manifest_path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .to_string();
+            match parse_manifest(&text) {
+                Ok(m) => check_with_manifest(&source, &m),
+                Err(errs) => {
+                    for d in &errs {
+                        codes.push(d.code);
+                        rendered.push(d.render(&toml_name, &text));
+                    }
+                    check_source(&source)
+                }
+            }
+        } else {
+            check_source(&source)
+        };
+        for d in &diags {
+            codes.push(d.code);
+            rendered.push(d.render(&name, &source));
+        }
         let expected_code = name[..5].to_ascii_uppercase();
-        if !diags.iter().any(|d| d.code.as_str() == expected_code) {
+        if !codes.iter().any(|c| c.as_str() == expected_code) {
             failures.push(format!("{name}: expected a {expected_code} diagnostic"));
         }
         let mut actual = String::new();
-        for d in &diags {
-            actual.push_str(&d.render(&name, &source));
+        for r in &rendered {
+            actual.push_str(r);
             actual.push('\n');
         }
         let out_path = case.with_extension("out");

@@ -1,0 +1,5 @@
+fn load(name: Str) -> Result<Str, Error> {
+    fs.read_text("./data/" ++ name)
+}
+
+fn main() -> Unit {}

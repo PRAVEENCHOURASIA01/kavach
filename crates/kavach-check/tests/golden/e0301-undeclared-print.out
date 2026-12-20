@@ -1,0 +1,9 @@
+error[E0301]: stdout.println needs stdout permission, but main does not declare any
+ --> e0301-undeclared-print.kv:2:5
+  |
+2 |     stdout.println("hello");
+  |     ^^^^^^^^^^^^^^
+  = call chain: main
+  = missing: stdout
+  = help: add `stdout` to the needs clause of main
+

@@ -1,0 +1,40 @@
+error[E0309]: path "./data/" is not in canonical form
+ --> e0309-non-canonical.kv:1:33
+  |
+1 | fn main() -> Unit needs fs.read("./data/"), net.connect("API.example.com:80"), env.read("home"), stdout("x") {
+  |                                 ^^^^^^^^^
+  = call chain: main
+  = help: write "./data"
+
+error[E0309]: host "API.example.com" may contain only lowercase letters, digits, `-` and `.`
+ --> e0309-non-canonical.kv:1:57
+  |
+1 | fn main() -> Unit needs fs.read("./data/"), net.connect("API.example.com:80"), env.read("home"), stdout("x") {
+  |                                                         ^^^^^^^^^^^^^^^^^^^^
+  = call chain: main
+  = help: write "api.example.com:80"
+
+error[E0309]: "home" is not a valid environment variable name: use A-Z, 0-9 and _, not starting with a digit
+ --> e0309-non-canonical.kv:1:89
+  |
+1 | fn main() -> Unit needs fs.read("./data/"), net.connect("API.example.com:80"), env.read("home"), stdout("x") {
+  |                                                                                         ^^^^^^
+  = call chain: main
+  = help: write "HOME"
+
+error[E0309]: `stdout` takes no argument
+ --> e0309-non-canonical.kv:1:105
+  |
+1 | fn main() -> Unit needs fs.read("./data/"), net.connect("API.example.com:80"), env.read("home"), stdout("x") {
+  |                                                                                                         ^^^
+  = call chain: main
+  = help: write `stdout`
+
+error[E0309]: path "data/input.txt" must start with `./` or `/`
+ --> e0309-non-canonical.kv:2:26
+  |
+2 |     let _ = fs.read_text("data/input.txt");
+  |                          ^^^^^^^^^^^^^^^^
+  = call chain: main
+  = help: write "./data/input.txt"
+

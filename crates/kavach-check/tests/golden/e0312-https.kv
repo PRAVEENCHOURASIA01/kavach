@@ -1,0 +1,5 @@
+fn fetch() -> Result<HttpResponse, Error> needs net.connect("api.example.com:80") {
+    net.http_get("https://api.example.com/data")
+}
+
+fn main() -> Unit {}

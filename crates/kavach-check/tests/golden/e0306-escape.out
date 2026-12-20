@@ -1,0 +1,16 @@
+error[E0306]: "../other-project" climbs above the project root
+ --> e0306-escape.kv:1:48
+  |
+1 | fn main() -> Result<Unit, Error> needs fs.read("../other-project"), stdout {
+  |                                                ^^^^^^^^^^^^^^^^^^
+  = call chain: main
+  = help: name a path inside the project, starting with `./`
+
+error[E0306]: "./data/../../other-project/.env" climbs above the project root
+ --> e0306-escape.kv:2:29
+  |
+2 |     let text = fs.read_text("./data/../../other-project/.env")?;
+  |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = call chain: main
+  = help: name a path inside the project, starting with `./`
+

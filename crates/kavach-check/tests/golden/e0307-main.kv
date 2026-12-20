@@ -1,0 +1,5 @@
+fn main() -> Result<Unit, Error> needs fs.write("."), stdout, clock {
+    fs.write_text("./tests/expected.txt", "pass\n")?;
+    stdout.println(int.to_str(clock.now_ms()));
+    Ok(())
+}

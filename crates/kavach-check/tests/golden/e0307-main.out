@@ -1,0 +1,14 @@
+error[E0307]: main needs permissions that kavach.toml does not grant
+ --> e0307-main.kv:1:40
+  |
+1 | fn main() -> Result<Unit, Error> needs fs.write("."), stdout, clock {
+  |                                        ^^^^^^^^^^^^^
+  = call chain: main
+  = missing: fs.write("."), clock
+  = kavach.toml grants:   fs.write("./out"), stdout
+  = main needs:           fs.write("."), stdout, clock
+  = missing from kavach.toml:
+  = +   fs_write = ["."]
+  = +   clock = true
+  = help: narrow main's needs clause to what kavach.toml grants; only a human reviewer changes kavach.toml
+

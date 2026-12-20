@@ -1,0 +1,5 @@
+fn main() -> Result<Unit, Error> needs fs.read("../other-project"), stdout {
+    let text = fs.read_text("./data/../../other-project/.env")?;
+    stdout.println(text);
+    Ok(())
+}

@@ -1,0 +1,9 @@
+error[E0302]: main calls api_key, which needs env.read("API_KEY"), but the needs clause of main does not cover it
+ --> e0302-helper.kv:6:11
+  |
+6 |     match api_key() {
+  |           ^^^^^^^^^
+  = call chain: main -> api_key
+  = missing: env.read("API_KEY")
+  = help: add env.read("API_KEY") to the needs clause of main, or remove the call
+

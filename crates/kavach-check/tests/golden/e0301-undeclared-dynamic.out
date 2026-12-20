@@ -1,0 +1,9 @@
+error[E0301]: fs.read_text needs fs.read permission, but load does not declare any
+ --> e0301-undeclared-dynamic.kv:2:5
+  |
+2 |     fs.read_text("./data/" ++ name)
+  |     ^^^^^^^^^^^^
+  = call chain: load
+  = missing: fs.read
+  = help: add a needs entry such as `fs.read("./data")` that covers every value this argument can take
+

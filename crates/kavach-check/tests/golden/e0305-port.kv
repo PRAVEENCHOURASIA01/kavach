@@ -1,0 +1,5 @@
+fn fetch() -> Result<HttpResponse, Error> needs net.connect("localhost:8080") {
+    net.http_get("http://localhost/admin")
+}
+
+fn main() -> Unit {}

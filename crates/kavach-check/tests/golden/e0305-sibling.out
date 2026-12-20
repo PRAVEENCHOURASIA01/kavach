@@ -1,0 +1,9 @@
+error[E0305]: this needs fs.read("./secrets/key.txt"), but load declares only fs.read("./data")
+ --> e0305-sibling.kv:2:18
+  |
+2 |     fs.read_text("./secrets/key.txt")
+  |                  ^^^^^^^^^^^^^^^^^^^
+  = call chain: load
+  = missing: fs.read("./secrets/key.txt")
+  = help: use a path covered by the needs clause of load, or add `fs.read("./secrets/key.txt")` to it
+

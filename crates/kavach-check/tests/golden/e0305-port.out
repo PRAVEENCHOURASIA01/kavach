@@ -1,0 +1,9 @@
+error[E0305]: this needs net.connect("localhost:80"), but fetch declares only net.connect("localhost:8080")
+ --> e0305-port.kv:2:18
+  |
+2 |     net.http_get("http://localhost/admin")
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^
+  = call chain: fetch
+  = missing: net.connect("localhost:80")
+  = help: use a URL covered by the needs clause of fetch, or add `net.connect("localhost:80")` to it
+

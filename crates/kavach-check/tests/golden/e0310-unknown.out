@@ -1,0 +1,16 @@
+error[E0310]: `process.spawn` is not a Kavach permission
+ --> e0310-unknown.kv:1:24
+  |
+1 | fn run() -> Unit needs process.spawn("ls"), fs.delete("./tmp") {}
+  |                        ^^^^^^^^^^^^^
+  = call chain: run
+  = help: the permissions are fs.read, fs.write, net.connect, env.read, clock, random, stdout, stdin
+
+error[E0310]: `fs.delete` is not a Kavach permission
+ --> e0310-unknown.kv:1:45
+  |
+1 | fn run() -> Unit needs process.spawn("ls"), fs.delete("./tmp") {}
+  |                                             ^^^^^^^^^
+  = call chain: run
+  = help: the permissions are fs.read, fs.write, net.connect, env.read, clock, random, stdout, stdin
+

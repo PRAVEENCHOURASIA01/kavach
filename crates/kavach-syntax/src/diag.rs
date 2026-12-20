@@ -98,6 +98,7 @@ pub struct Diagnostic {
     pub message: String,
     pub missing_permissions: Vec<String>,
     pub call_chain: Vec<String>,
+    pub notes: Vec<String>,
     pub suggestion: Option<String>,
 }
 
@@ -109,8 +110,24 @@ impl Diagnostic {
             message: message.into(),
             missing_permissions: Vec::new(),
             call_chain: Vec::new(),
+            notes: Vec::new(),
             suggestion: None,
         }
+    }
+
+    pub fn with_missing(mut self, missing: Vec<String>) -> Diagnostic {
+        self.missing_permissions = missing;
+        self
+    }
+
+    pub fn with_chain(mut self, chain: Vec<String>) -> Diagnostic {
+        self.call_chain = chain;
+        self
+    }
+
+    pub fn with_note(mut self, note: impl Into<String>) -> Diagnostic {
+        self.notes.push(note.into());
+        self
     }
 
     pub fn with_suggestion(mut self, suggestion: impl Into<String>) -> Diagnostic {
@@ -157,6 +174,9 @@ impl Diagnostic {
                 self.missing_permissions.join(", ")
             ));
         }
+        for n in &self.notes {
+            out.push_str(&format!("{pad} = {n}\n"));
+        }
         if let Some(s) = &self.suggestion {
             out.push_str(&format!("{pad} = help: {s}\n"));
         }
@@ -172,7 +192,7 @@ impl Diagnostic {
             format!("[{}]", parts.join(","))
         };
         format!(
-            "{{\"code\":{},\"kind\":{},\"severity\":\"error\",\"span\":{{\"file\":{},\"line\":{},\"column\":{},\"end_line\":{},\"end_column\":{}}},\"message\":{},\"missing_permissions\":{},\"call_chain\":{},\"suggestion\":{}}}",
+            "{{\"code\":{},\"kind\":{},\"severity\":\"error\",\"span\":{{\"file\":{},\"line\":{},\"column\":{},\"end_line\":{},\"end_column\":{}}},\"message\":{},\"missing_permissions\":{},\"call_chain\":{},\"notes\":{},\"suggestion\":{}}}",
             json_string(self.code.as_str()),
             json_string(self.code.kind()),
             json_string(file),
@@ -183,6 +203,7 @@ impl Diagnostic {
             json_string(&self.message),
             list(&self.missing_permissions),
             list(&self.call_chain),
+            list(&self.notes),
             match &self.suggestion {
                 Some(s) => json_string(s),
                 None => "null".to_string(),

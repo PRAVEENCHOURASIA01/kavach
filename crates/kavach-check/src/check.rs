@@ -4,8 +4,8 @@ use crate::builtins::{
 };
 use crate::exhaust::{self, CtorInfo};
 use crate::types::{FnTy, Subst, Ty};
+use kavach_perm::{ErrorClass, Kind, Manifest, PermError, Permission};
 use kavach_syntax::ast::*;
-use kavach_syntax::format::perm_text;
 use kavach_syntax::{Code, Diagnostic, Span};
 use std::collections::{BTreeMap, HashMap};
 
@@ -13,7 +13,14 @@ use std::collections::{BTreeMap, HashMap};
 pub struct FnSig {
     pub params: Vec<(String, Ty)>,
     pub ret: Ty,
-    pub needs: Vec<String>,
+    pub needs: Vec<Permission>,
+    pub needs_spans: Vec<Span>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct AliasInfo {
+    pub needs: Vec<Permission>,
     pub span: Span,
 }
 
@@ -30,6 +37,7 @@ pub struct Env {
     pub enums: BTreeMap<String, EnumInfo>,
     pub variants: BTreeMap<String, (String, Vec<Ty>)>,
     pub aliases: BTreeMap<String, Ty>,
+    pub alias_info: BTreeMap<String, AliasInfo>,
 }
 
 pub struct CheckResult {
@@ -52,9 +60,15 @@ struct Checker {
     ret: Ty,
     loops: usize,
     last_expr_stmt: Option<(Span, Ty)>,
+    cur_fn: String,
+    cur_needs: Vec<Permission>,
 }
 
 pub fn check_program(program: &Program) -> CheckResult {
+    check_program_with(program, None)
+}
+
+pub fn check_program_with(program: &Program, manifest: Option<&Manifest>) -> CheckResult {
     let mut c = Checker {
         env: Env::default(),
         diags: Vec::new(),
@@ -63,6 +77,8 @@ pub fn check_program(program: &Program) -> CheckResult {
         ret: Ty::Unit,
         loops: 0,
         last_expr_stmt: None,
+        cur_fn: String::new(),
+        cur_needs: Vec::new(),
     };
     c.collect(program);
     for item in &program.items {
@@ -73,6 +89,9 @@ pub fn check_program(program: &Program) -> CheckResult {
         }
     }
     c.check_main(program);
+    if let Some(m) = manifest {
+        c.check_manifest(program, m);
+    }
     let mut diagnostics = c.diags;
     diagnostics.sort_by_key(|d| (d.span.start, d.span.end, d.code));
     diagnostics.dedup();
@@ -250,7 +269,14 @@ impl Checker {
             if let Item::TypeAlias(a) = item {
                 let params = a.params.iter().map(|p| self.resolve_type(p)).collect();
                 let ret = self.resolve_type(&a.ret);
-                let needs = a.needs.iter().map(perm_text).collect();
+                let (needs, _) = self.declared_perms(&a.needs, &a.name.text);
+                self.env
+                    .alias_info
+                    .entry(a.name.text.clone())
+                    .or_insert(AliasInfo {
+                        needs: needs.clone(),
+                        span: a.name.span,
+                    });
                 self.env.aliases.insert(
                     a.name.text.clone(),
                     Ty::Fn(Box::new(FnTy { params, ret, needs })),
@@ -311,10 +337,12 @@ impl Checker {
                         params.push((p.name.text.clone(), self.resolve_type(&p.ty)));
                     }
                     let ret = self.resolve_type(&f.ret);
+                    let (needs, needs_spans) = self.declared_perms(&f.needs, &f.name.text);
                     let sig = FnSig {
                         params,
                         ret,
-                        needs: f.needs.iter().map(perm_text).collect(),
+                        needs,
+                        needs_spans,
                         span: f.name.span,
                     };
                     self.env.fns.entry(f.name.text.clone()).or_insert(sig);
@@ -460,6 +488,8 @@ impl Checker {
             .cloned()
             .unwrap_or(Ty::Unknown);
         self.scopes = vec![HashMap::new()];
+        self.cur_fn = k.name.text.clone();
+        self.cur_needs = Vec::new();
         let actual = self.expr(&k.value);
         if !self.subst.unify(&declared, &actual) {
             self.err(
@@ -481,6 +511,8 @@ impl Checker {
         };
         self.ret = sig.ret.clone();
         self.loops = 0;
+        self.cur_fn = f.name.text.clone();
+        self.cur_needs = sig.needs.clone();
         let mut scope = HashMap::new();
         for (name, ty) in &sig.params {
             scope.insert(
@@ -496,6 +528,11 @@ impl Checker {
         let body_ty = self.block(&f.body);
         let body_ty = self.subst.resolve(&body_ty);
         if body_ty != Ty::Never && !self.subst.unify(&sig.ret, &body_ty) {
+            if let (Ty::Fn(_), Ty::Fn(_)) = (self.subst.resolve(&sig.ret), &body_ty) {
+                let span = f.body.tail.as_ref().map(|t| t.span).unwrap_or(f.body.span);
+                self.mismatch(span, &sig.ret, &body_ty, "return value");
+                return;
+            }
             if f.body.tail.is_none()
                 && let Some(last) = f.body.stmts.last()
                 && let StmtKind::Expr { expr, semi: true } = &last.kind
@@ -558,6 +595,235 @@ impl Checker {
         }
     }
 
+    fn perm_error(&mut self, e: PermError, span: Span, chain: Vec<String>) {
+        let code = match e.class {
+            ErrorClass::UnknownKind => Code::E0310,
+            ErrorClass::NonCanonical => Code::E0309,
+            ErrorClass::EscapesRoot => Code::E0306,
+            ErrorClass::InvalidUrl => Code::E0312,
+            ErrorClass::InvalidManifest => Code::E0401,
+        };
+        let mut d = Diagnostic::new(code, span, e.message).with_chain(chain);
+        if let Some(s) = e.suggestion {
+            d = d.with_suggestion(s);
+        }
+        self.diags.push(d);
+    }
+
+    fn declared_perms(&mut self, perms: &[Perm], owner: &str) -> (Vec<Permission>, Vec<Span>) {
+        let mut out = Vec::new();
+        let mut spans = Vec::new();
+        for p in perms {
+            let kind = p.kind_text();
+            match Permission::parse_parts(&kind, p.arg.as_ref().map(|a| a.value.as_str())) {
+                Ok(perm) => {
+                    out.push(perm);
+                    spans.push(p.span);
+                }
+                Err(e) => {
+                    let span = match (e.class, &p.arg) {
+                        (ErrorClass::UnknownKind, _) => Span {
+                            start: p.kind.span.start,
+                            end: p.member.as_ref().map_or(p.kind.span.end, |m| m.span.end),
+                        },
+                        (_, Some(a)) => a.span,
+                        (_, None) => p.span,
+                    };
+                    self.perm_error(e, span, vec![owner.to_string()]);
+                }
+            }
+        }
+        (out, spans)
+    }
+
+    fn check_operation(
+        &mut self,
+        kind: Kind,
+        op: &str,
+        callee_span: Span,
+        literal: Option<(String, Span)>,
+    ) {
+        let cur = self.cur_fn.clone();
+        let declared = kavach_perm::has_kind(&self.cur_needs, kind);
+        let undeclared = |missing: String, detail: String| {
+            Diagnostic::new(
+                Code::E0301,
+                callee_span,
+                format!(
+                    "{op} needs {} permission, but {cur} does not declare any{detail}",
+                    kind.name()
+                ),
+            )
+            .with_missing(vec![missing.clone()])
+            .with_chain(vec![cur.clone()])
+        };
+        if !kind.takes_arg() {
+            if !declared {
+                let d = undeclared(kind.name().to_string(), String::new()).with_suggestion(
+                    format!("add `{}` to the needs clause of {cur}", kind.name()),
+                );
+                self.diags.push(d);
+            }
+            return;
+        }
+        let Some((text, lit_span)) = literal else {
+            if !declared {
+                let d = undeclared(kind.name().to_string(), String::new()).with_suggestion(format!(
+                    "add a needs entry such as `{}` that covers every value this argument can take",
+                    kind.example()
+                ));
+                self.diags.push(d);
+            }
+            return;
+        };
+        let resource = match kavach_perm::literal_resource(kind, &text) {
+            Ok(r) => r,
+            Err(e) => {
+                self.perm_error(e, lit_span, vec![cur]);
+                return;
+            }
+        };
+        if !declared {
+            let d = undeclared(resource.to_string(), String::new())
+                .with_suggestion(format!("add `{resource}` to the needs clause of {cur}"));
+            self.diags.push(d);
+            return;
+        }
+        if !kavach_perm::covered(&resource, &self.cur_needs) {
+            let same: Vec<Permission> = self
+                .cur_needs
+                .iter()
+                .filter(|p| p.kind == kind)
+                .cloned()
+                .collect();
+            self.diags.push(
+                Diagnostic::new(
+                    Code::E0305,
+                    lit_span,
+                    format!(
+                        "this needs {resource}, but {cur} declares only {}",
+                        kavach_perm::render_list(&same)
+                    ),
+                )
+                .with_missing(vec![resource.to_string()])
+                .with_chain(vec![cur.clone()])
+                .with_suggestion(format!(
+                    "use a {} covered by the needs clause of {cur}, or add `{resource}` to it",
+                    match kind {
+                        Kind::NetConnect => "URL",
+                        Kind::EnvRead => "variable",
+                        _ => "path",
+                    }
+                )),
+            );
+        }
+    }
+
+    fn check_manifest(&mut self, program: &Program, manifest: &Manifest) {
+        let grants = &manifest.grants;
+        for item in &program.items {
+            match item {
+                Item::Fn(f) => {
+                    let Some(sig) = self.env.fns.get(&f.name.text).cloned() else {
+                        continue;
+                    };
+                    if sig.span != f.name.span {
+                        continue;
+                    }
+                    let extra = kavach_perm::missing(&sig.needs, grants);
+                    if extra.is_empty() {
+                        continue;
+                    }
+                    let list = kavach_perm::render_list(&extra);
+                    let missing: Vec<String> = extra.iter().map(ToString::to_string).collect();
+                    if f.name.text == "main" {
+                        let span = sig
+                            .needs
+                            .iter()
+                            .zip(&sig.needs_spans)
+                            .find(|(p, _)| extra.contains(p))
+                            .map(|(_, s)| *s)
+                            .unwrap_or(f.name.span);
+                        let mut d = Diagnostic::new(
+                            Code::E0307,
+                            span,
+                            "main needs permissions that kavach.toml does not grant",
+                        )
+                        .with_missing(missing)
+                        .with_chain(vec!["main".to_string()])
+                        .with_note(format!(
+                            "kavach.toml grants:   {}",
+                            kavach_perm::render_list(grants)
+                        ))
+                        .with_note(format!(
+                            "main needs:           {}",
+                            kavach_perm::render_list(&sig.needs)
+                        ))
+                        .with_note("missing from kavach.toml:");
+                        for kind in Kind::ALL {
+                            if extra.iter().any(|p| p.kind == kind) {
+                                d = d.with_note(format!(
+                                    "+   {}",
+                                    Manifest::missing_key_line(kind, &extra)
+                                ));
+                            }
+                        }
+                        d = d.with_suggestion(
+                            "narrow main's needs clause to what kavach.toml grants; only a human reviewer changes kavach.toml",
+                        );
+                        self.diags.push(d);
+                    } else {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::E0308,
+                                f.name.span,
+                                format!("{} needs {list}, which kavach.toml does not grant", f.name.text),
+                            )
+                            .with_missing(missing)
+                            .with_chain(vec![f.name.text.clone()])
+                            .with_note(format!("kavach.toml grants: {}", kavach_perm::render_list(grants)))
+                            .with_suggestion(format!(
+                                "narrow the needs clause of {} or remove the function; every function must fit kavach.toml, even if it is never called",
+                                f.name.text
+                            )),
+                        );
+                    }
+                }
+                Item::TypeAlias(a) => {
+                    let Some(info) = self.env.alias_info.get(&a.name.text).cloned() else {
+                        continue;
+                    };
+                    if info.span != a.name.span {
+                        continue;
+                    }
+                    let extra = kavach_perm::missing(&info.needs, grants);
+                    if extra.is_empty() {
+                        continue;
+                    }
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::E0308,
+                            a.name.span,
+                            format!(
+                                "function type {} needs {}, which kavach.toml does not grant",
+                                a.name.text,
+                                kavach_perm::render_list(&extra)
+                            ),
+                        )
+                        .with_missing(extra.iter().map(ToString::to_string).collect())
+                        .with_chain(vec![a.name.text.clone()])
+                        .with_note(format!(
+                            "kavach.toml grants: {}",
+                            kavach_perm::render_list(grants)
+                        ))
+                        .with_suggestion(format!("narrow the needs clause of {}", a.name.text)),
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn lookup(&self, name: &str) -> Option<&Local> {
         self.scopes.iter().rev().find_map(|s| s.get(name))
     }
@@ -584,6 +850,40 @@ impl Checker {
     }
 
     fn mismatch(&mut self, span: Span, expected: &Ty, actual: &Ty, context: &str) {
+        if let (Ty::Fn(ef), Ty::Fn(af)) = (self.subst.resolve(expected), self.subst.resolve(actual))
+            && ef.params == af.params
+            && ef.ret == af.ret
+        {
+            let extra = kavach_perm::missing(&af.needs, &ef.needs);
+            let d = if extra.is_empty() {
+                Diagnostic::new(
+                    Code::E0202,
+                    span,
+                    format!(
+                        "{context}: function types must declare the same permissions: expected {}, found {}",
+                        Ty::Fn(ef.clone()),
+                        Ty::Fn(af.clone())
+                    ),
+                )
+                .with_suggestion("only a named function passed directly may need fewer permissions than its type")
+            } else {
+                Diagnostic::new(
+                    Code::E0303,
+                    span,
+                    format!(
+                        "{context}: this function value needs {}, but the expected type {} allows {}",
+                        kavach_perm::render_list(&extra),
+                        Ty::Fn(ef.clone()),
+                        kavach_perm::render_list(&ef.needs)
+                    ),
+                )
+                .with_missing(extra.iter().map(ToString::to_string).collect())
+                .with_chain(vec![self.cur_fn.clone()])
+                .with_suggestion("use a function type whose needs clause covers these permissions")
+            };
+            self.diags.push(d);
+            return;
+        }
         let e = self.show(expected);
         let a = self.show(actual);
         let mut d = Diagnostic::new(
@@ -607,7 +907,54 @@ impl Checker {
         self.diags.push(d);
     }
 
+    fn fn_ref<'e>(&self, e: &'e Expr) -> Option<&'e str> {
+        match &e.kind {
+            ExprKind::Name(n) if self.lookup(n).is_none() && self.env.fns.contains_key(n) => {
+                Some(n)
+            }
+            ExprKind::Paren(inner) => self.fn_ref(inner),
+            _ => None,
+        }
+    }
+
     fn expect(&mut self, e: &Expr, expected: &Ty, context: &str) -> Ty {
+        if let Some(f) = self.fn_ref(e)
+            && let Ty::Fn(exp) = self.subst.resolve(expected)
+        {
+            let sig = self.env.fns[f].clone();
+            let extra = kavach_perm::missing(&sig.needs, &exp.needs);
+            if !extra.is_empty() {
+                let list = kavach_perm::render_list(&extra);
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::E0303,
+                        e.span,
+                        format!(
+                            "`{f}` needs {list}, but it is used as {}, which allows {}",
+                            Ty::Fn(exp.clone()),
+                            kavach_perm::render_list(&exp.needs)
+                        ),
+                    )
+                    .with_missing(extra.iter().map(ToString::to_string).collect())
+                    .with_chain(vec![self.cur_fn.clone(), f.to_string()])
+                    .with_suggestion(format!(
+                        "pass a function that needs no more than the type allows, or add {list} to the type's needs clause"
+                    )),
+                );
+                return Ty::Unknown;
+            }
+            let actual = Ty::Fn(Box::new(FnTy {
+                params: sig.params.iter().map(|(_, t)| t.clone()).collect(),
+                ret: sig.ret.clone(),
+                needs: exp.needs.clone(),
+            }));
+            if !self.subst.unify(expected, &actual) {
+                let own = self.name(f, e.span);
+                self.mismatch(e.span, expected, &own, context);
+                return Ty::Unknown;
+            }
+            return actual;
+        }
         let actual = self.expr(e);
         if self.subst.shallow(&actual) == Ty::Never {
             return expected.clone();
@@ -1162,7 +1509,7 @@ impl Checker {
                     && MODULES.contains(&m.as_str())
                     && self.lookup(m).is_none()
                 {
-                    return self.builtin_call(m, name, args, span);
+                    return self.builtin_call(m, name, callee.span, args, span);
                 }
                 let t = self.expr(target);
                 let r = self.subst.resolve(&t);
@@ -1171,7 +1518,13 @@ impl Checker {
                     && let Some((_, fty)) = fields.iter().find(|(f, _)| f == &name.text)
                 {
                     let fty = fty.clone();
-                    return self.call_value(&fty, args, &format!("field `{}`", name.text), span);
+                    return self.call_value(
+                        &fty,
+                        args,
+                        &format!("field `{}`", name.text),
+                        &name.text,
+                        span,
+                    );
                 }
                 let mut d = Diagnostic::new(
                     Code::E0201,
@@ -1197,15 +1550,33 @@ impl Checker {
             }
             ExprKind::Name(n) => {
                 if let Some(local) = self.lookup(n).cloned() {
-                    return self.call_value(&local.ty, args, &format!("`{n}`"), span);
+                    return self.call_value(&local.ty, args, &format!("`{n}`"), n, span);
                 }
                 if let Some(sig) = self.env.fns.get(n).cloned() {
                     let params: Vec<Ty> = sig.params.iter().map(|(_, t)| t.clone()).collect();
                     self.args_positional(args, &params, &format!("`{n}`"), span);
+                    let extra = kavach_perm::missing(&sig.needs, &self.cur_needs);
+                    if !extra.is_empty() {
+                        let cur = self.cur_fn.clone();
+                        let list = kavach_perm::render_list(&extra);
+                        let it = if extra.len() == 1 { "it" } else { "them" };
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::E0302,
+                                span,
+                                format!("{cur} calls {n}, which needs {list}, but the needs clause of {cur} does not cover {it}"),
+                            )
+                            .with_missing(extra.iter().map(ToString::to_string).collect())
+                            .with_chain(vec![cur.clone(), n.clone()])
+                            .with_suggestion(format!(
+                                "add {list} to the needs clause of {cur}, or remove the call"
+                            )),
+                        );
+                    }
                     return sig.ret;
                 }
                 let t = self.name(n, callee.span);
-                self.call_value(&t, args, &format!("`{n}`"), span)
+                self.call_value(&t, args, &format!("`{n}`"), n, span)
             }
             ExprKind::TypeName(n) => {
                 if let Some(fields) = self.env.structs.get(n).cloned() {
@@ -1242,15 +1613,36 @@ impl Checker {
             }
             _ => {
                 let t = self.expr(callee);
-                self.call_value(&t, args, "this expression", span)
+                self.call_value(&t, args, "this expression", "(function value)", span)
             }
         }
     }
 
-    fn call_value(&mut self, t: &Ty, args: &[Arg], what: &str, span: Span) -> Ty {
+    fn call_value(&mut self, t: &Ty, args: &[Arg], what: &str, chain: &str, span: Span) -> Ty {
         match self.subst.resolve(t) {
             Ty::Fn(f) => {
                 self.args_positional(args, &f.params, what, span);
+                let extra = kavach_perm::missing(&f.needs, &self.cur_needs);
+                if !extra.is_empty() {
+                    let cur = self.cur_fn.clone();
+                    let list = kavach_perm::render_list(&extra);
+                    let it = if extra.len() == 1 { "it" } else { "them" };
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::E0304,
+                            span,
+                            format!(
+                                "{cur} calls {what}, which needs {list} (its type is {}), but the needs clause of {cur} does not cover {it}",
+                                Ty::Fn(f.clone())
+                            ),
+                        )
+                        .with_missing(extra.iter().map(ToString::to_string).collect())
+                        .with_chain(vec![cur.clone(), chain.to_string()])
+                        .with_suggestion(format!(
+                            "add {list} to the needs clause of {cur}, or remove the call"
+                        )),
+                    );
+                }
                 f.ret.clone()
             }
             Ty::Unknown => {
@@ -1302,7 +1694,14 @@ impl Checker {
         Ty::Named(n.to_string())
     }
 
-    fn builtin_call(&mut self, module: &str, name: &Name, args: &[Arg], span: Span) -> Ty {
+    fn builtin_call(
+        &mut self,
+        module: &str,
+        name: &Name,
+        callee_span: Span,
+        args: &[Arg],
+        span: Span,
+    ) -> Ty {
         let sig = match builtins::lookup(module, &name.text, &mut self.subst) {
             Some(s) => s,
             None => {
@@ -1329,6 +1728,21 @@ impl Checker {
             &format!("`{module}.{}`", name.text),
             span,
         );
+        if let Some(kind) = sig.permission {
+            let literal =
+                sig.checked_arg
+                    .and_then(|i| args.get(i))
+                    .and_then(|a| match &a.value.kind {
+                        ExprKind::Str(s) => Some((s.clone(), a.value.span)),
+                        _ => None,
+                    });
+            self.check_operation(
+                kind,
+                &format!("{module}.{}", name.text),
+                callee_span,
+                literal,
+            );
+        }
         for (c, t) in &sig.constraints {
             let r = self.subst.resolve(t);
             let ok = matches!(r, Ty::Int | Ty::Str | Ty::Unknown | Ty::Var(_));

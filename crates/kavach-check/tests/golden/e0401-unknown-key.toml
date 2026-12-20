@@ -1,0 +1,6 @@
+[package]
+name = "golden"
+
+[permissions]
+stdout = true
+process_spawn = true

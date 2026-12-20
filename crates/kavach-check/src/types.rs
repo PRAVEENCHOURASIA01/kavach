@@ -1,3 +1,4 @@
+use kavach_perm::Permission;
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,7 +22,7 @@ pub enum Ty {
 pub struct FnTy {
     pub params: Vec<Ty>,
     pub ret: Ty,
-    pub needs: Vec<String>,
+    pub needs: Vec<Permission>,
 }
 
 impl Ty {
@@ -79,7 +80,8 @@ impl fmt::Display for Ty {
                 let params: Vec<String> = func.params.iter().map(|p| p.to_string()).collect();
                 write!(f, "fn({}) -> {}", params.join(", "), func.ret)?;
                 if !func.needs.is_empty() {
-                    write!(f, " needs {}", func.needs.join(", "))?;
+                    let needs: Vec<String> = func.needs.iter().map(ToString::to_string).collect();
+                    write!(f, " needs {}", needs.join(", "))?;
                 }
                 Ok(())
             }
@@ -164,6 +166,7 @@ impl Subst {
                         .zip(&g.params)
                         .all(|(x, y)| self.unify(x, y))
                     && self.unify(&f.ret, &g.ret)
+                    && kavach_perm::equivalent(&f.needs, &g.needs)
             }
             (x, y) => x == y,
         }
