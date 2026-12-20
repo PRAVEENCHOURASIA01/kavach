@@ -11,6 +11,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 kavach-syntax = { path = "../crates/kavach-syntax" }
 kavach-check = { path = "../crates/kavach-check" }
+kavach-perm = { path = "../crates/kavach-perm" }
 
 [[bin]]
 name = "parse"
@@ -20,3 +21,10 @@ doc = false
 bench = false
 
 [workspace]
+
+[[bin]]
+name = "perm"
+path = "fuzz_targets/perm.rs"
+test = false
+doc = false
+bench = false
