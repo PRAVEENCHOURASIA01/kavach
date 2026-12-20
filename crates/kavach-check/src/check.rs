@@ -43,6 +43,7 @@ pub struct Env {
 pub struct CheckResult {
     pub env: Env,
     pub diagnostics: Vec<Diagnostic>,
+    pub types: HashMap<Span, Ty>,
 }
 
 #[derive(Clone)]
@@ -63,6 +64,8 @@ struct Checker {
     cur_fn: String,
     cur_needs: Vec<Permission>,
     hint: Option<Ty>,
+    pending: Vec<(Span, Ty)>,
+    types: HashMap<Span, Ty>,
 }
 
 pub fn check_program(program: &Program) -> CheckResult {
@@ -81,6 +84,8 @@ pub fn check_program_with(program: &Program, manifest: Option<&Manifest>) -> Che
         cur_fn: String::new(),
         cur_needs: Vec::new(),
         hint: None,
+        pending: Vec::new(),
+        types: HashMap::new(),
     };
     c.collect(program);
     for item in &program.items {
@@ -89,6 +94,7 @@ pub fn check_program_with(program: &Program, manifest: Option<&Manifest>) -> Che
             Item::Const(k) => c.check_const(k),
             _ => {}
         }
+        c.flush_types();
     }
     c.check_main(program);
     if let Some(m) = manifest {
@@ -100,6 +106,7 @@ pub fn check_program_with(program: &Program, manifest: Option<&Manifest>) -> Che
     CheckResult {
         env: c.env,
         diagnostics,
+        types: c.types,
     }
 }
 
@@ -514,6 +521,17 @@ impl Checker {
                     }
                 }
             }
+        }
+    }
+
+    fn note_type(&mut self, span: Span, t: &Ty) {
+        self.pending.push((span, t.clone()));
+    }
+
+    fn flush_types(&mut self) {
+        for (span, t) in std::mem::take(&mut self.pending) {
+            let r = self.subst.resolve(&t);
+            self.types.insert(span, r);
         }
     }
 
@@ -1509,6 +1527,7 @@ impl Checker {
             BinOp::Eq | BinOp::Ne => {
                 let l = self.expr(lhs);
                 let r = self.expr(rhs);
+                self.note_type(span, &l);
                 if !self.subst.unify(&l, &r) {
                     let ls = self.show(&l);
                     let rs = self.show(&r);
@@ -1587,6 +1606,7 @@ impl Checker {
                 }
                 let t = self.expr(target);
                 let r = self.subst.resolve(&t);
+                self.note_type(name.span, &r);
                 if let Ty::Named(sname) = &r
                     && let Some(fields) = self.env.structs.get(sname)
                     && let Some((_, fty)) = fields.iter().find(|(f, _)| f == &name.text)
@@ -1818,6 +1838,7 @@ impl Checker {
             );
         }
         for (c, t) in &sig.constraints {
+            self.note_type(span, t);
             let r = self.subst.resolve(t);
             let ok = matches!(r, Ty::Int | Ty::Str | Ty::Unknown | Ty::Var(_));
             if !ok {
@@ -1851,6 +1872,7 @@ impl Checker {
         }
         let t = self.expr(target);
         let r = self.subst.resolve(&t);
+        self.note_type(name.span, &r);
         let fields = match &r {
             Ty::Named(n) if n == "HttpResponse" => {
                 vec![

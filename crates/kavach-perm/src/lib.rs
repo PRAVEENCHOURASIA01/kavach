@@ -1,3 +1,4 @@
+pub mod abi;
 mod manifest;
 mod net;
 mod path;
