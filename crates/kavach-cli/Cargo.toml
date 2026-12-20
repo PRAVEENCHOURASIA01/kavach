@@ -12,3 +12,6 @@ path = "src/main.rs"
 [dependencies]
 kavach-syntax.workspace = true
 kavach-check.workspace = true
+kavach-perm.workspace = true
+kavach-codegen.workspace = true
+kavach-run.workspace = true

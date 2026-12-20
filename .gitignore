@@ -9,3 +9,5 @@ fuzz/artifacts/
 .DS_Store
 __pycache__/
 *.log
+examples/*/*/out/*
+!examples/*/*/out/.keep
