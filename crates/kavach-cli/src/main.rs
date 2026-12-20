@@ -1,6 +1,5 @@
-use kavach_check::{check_with_manifest, parse_manifest};
+use kavach_check::{check_file, parse_manifest};
 use kavach_syntax::format::{FormatError, format_source};
-use kavach_syntax::{Code, Diagnostic, Span};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage:
@@ -39,38 +38,15 @@ fn check(args: &[String]) -> ExitCode {
         .unwrap_or(std::path::Path::new("."));
     let manifest_path = dir.join("kavach.toml");
     let manifest_name = manifest_path.display().to_string();
-    let mut reports: Vec<(Diagnostic, String, String)> = Vec::new();
-    match std::fs::read_to_string(&manifest_path) {
-        Err(_) => reports.push((
-            Diagnostic::new(
-                Code::E0401,
-                Span::new(0, 0),
-                format!("{manifest_name} not found: every program needs a kavach.toml next to it"),
-            )
-            .with_suggestion("ask the reviewer for a kavach.toml that grants the permissions this program may use"),
-            path.to_string(),
-            source.clone(),
-        )),
-        Ok(text) => match parse_manifest(&text) {
-            Err(errs) => {
-                for d in errs {
-                    reports.push((d, manifest_name.clone(), text.clone()));
-                }
-            }
-            Ok(m) => {
-                for d in check_with_manifest(&source, &m) {
-                    reports.push((d, path.to_string(), source.clone()));
-                }
-            }
-        },
-    }
+    let manifest_text = std::fs::read_to_string(&manifest_path).ok();
+    let reports = check_file(path, &source, &manifest_name, manifest_text.as_deref());
     if json {
-        for (d, file, text) in &reports {
-            println!("{}", d.to_json(file, text));
+        for r in &reports {
+            println!("{}", r.to_json());
         }
     } else {
-        for (d, file, text) in &reports {
-            eprint!("{}", d.render(file, text));
+        for r in &reports {
+            eprint!("{}", r.render());
             eprintln!();
         }
         if reports.is_empty() {
