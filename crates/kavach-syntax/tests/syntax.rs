@@ -212,3 +212,23 @@ fn comment_only_files_are_stable() {
     }
     assert_eq!(fmt("\n\n// a\n\n\n// b\n"), "// a\n\n// b\n");
 }
+
+#[test]
+fn comment_only_bodies_are_stable() {
+    let long = format!(
+        "fn describe(r: Result<Str, Error>) -> Str{} {{  // note\n}}\n",
+        "Z".repeat(70)
+    );
+    for src in [
+        long.as_str(),
+        "fn f() -> Unit {\n\n    // only\n}\n",
+        "fn f(x: Int) -> Int {\n    match x {\n\n        // nothing yet\n    }\n}\n",
+    ] {
+        let once = fmt(src);
+        assert!(
+            !once.contains("{\n\n"),
+            "blank line after brace in {once:?}"
+        );
+        assert_eq!(fmt(&once), once, "input {src:?}");
+    }
+}

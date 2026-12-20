@@ -131,12 +131,14 @@ impl<'a> Formatter<'a> {
         }
     }
 
-    fn remaining_before(&mut self, end: u32, out: &mut Vec<Doc>) {
+    fn remaining_before(&mut self, end: u32, out: &mut Vec<Doc>, allow_blank: bool) {
+        let mut first = true;
         while self.next < self.comments.len() && self.comments[self.next].span.start < end {
             let c = &self.comments[self.next];
-            if self.gap_has_blank(self.last_end, c.span.start as usize) {
+            if (allow_blank || !first) && self.gap_has_blank(self.last_end, c.span.start as usize) {
                 out.push(Doc::HardLine);
             }
+            first = false;
             out.push(Doc::HardLine);
             out.push(text(c.text.clone()));
             self.last_end = c.span.end as usize;
@@ -156,7 +158,7 @@ impl<'a> Formatter<'a> {
             self.trailing(item.span().end, &mut out);
         }
         let mut tail = Vec::new();
-        self.remaining_before(u32::MAX, &mut tail);
+        self.remaining_before(u32::MAX, &mut tail, !program.items.is_empty());
         if program.items.is_empty() {
             let leading = tail
                 .iter()
@@ -183,7 +185,7 @@ impl<'a> Formatter<'a> {
                     ]));
                     self.trailing(field.span.end, &mut body);
                 }
-                self.remaining_before(s.span.end, &mut body);
+                self.remaining_before(s.span.end, &mut body, !s.fields.is_empty());
                 concat(vec![
                     text(format!("struct {} {{", s.name.text)),
                     nest(concat(body)),
@@ -211,7 +213,7 @@ impl<'a> Formatter<'a> {
                     body.push(concat(parts));
                     self.trailing(v.span.end, &mut body);
                 }
-                self.remaining_before(e.span.end, &mut body);
+                self.remaining_before(e.span.end, &mut body, !e.variants.is_empty());
                 concat(vec![
                     text(format!("enum {} {{", e.name.text)),
                     nest(concat(body)),
@@ -289,7 +291,11 @@ impl<'a> Formatter<'a> {
             body.push(self.expr(t));
             self.trailing(t.span.end, &mut body);
         }
-        self.remaining_before(b.span.end, &mut body);
+        self.remaining_before(
+            b.span.end,
+            &mut body,
+            !(b.stmts.is_empty() && b.tail.is_none()),
+        );
         self.last_end = self.last_end.max(b.span.end as usize);
         concat(vec![
             text("{"),
@@ -439,7 +445,7 @@ impl<'a> Formatter<'a> {
                     ]));
                     self.trailing(arm.span.end, &mut body);
                 }
-                self.remaining_before(e.span.end, &mut body);
+                self.remaining_before(e.span.end, &mut body, !arms.is_empty());
                 if body.is_empty() {
                     return concat(vec![head, text(" {}")]);
                 }
