@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/kavach-syntax", "crates/kavach-check", "crates/kavach-cli"]
+members = [
+    "crates/kavach-syntax",
+    "crates/kavach-perm",
+    "crates/kavach-check",
+    "crates/kavach-cli",
+]
 exclude = ["fuzz"]
 
 [workspace.package]
@@ -12,6 +17,8 @@ repository = "https://github.com/PRAVEENCHOURASIA01/kavach"
 [workspace.dependencies]
 kavach-syntax = { path = "crates/kavach-syntax" }
 kavach-check = { path = "crates/kavach-check" }
+kavach-perm = { path = "crates/kavach-perm" }
+toml = { version = "1", default-features = false, features = ["parse", "std"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [profile.dev]
