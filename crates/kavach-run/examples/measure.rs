@@ -37,7 +37,7 @@ fn main() {
     );
     println!("|---|---:|---:|---:|---:|---:|---|");
     let cold = Instant::now();
-    let _ = kavach_run::rt_module_ready();
+    kavach_run::rt_module_ready();
     let cold = cold.elapsed();
     for (name, _) in PROGRAMS {
         let dir = examples.join(name);
