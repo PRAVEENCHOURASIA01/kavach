@@ -1,4 +1,4 @@
-error[E0303]: argument 1 of `keep`: this function value needs net.connect("evil.local:80"), but the expected type fn(Str) -> Str allows nothing
+error[E0303]: argument 1 of `keep`: this value holds a function that needs net.connect("evil.local:80"), but the expected type fn(Str) -> Str does not allow it
   --> e0303-alias-widening.kv:10:10
    |
 10 |     keep(g)

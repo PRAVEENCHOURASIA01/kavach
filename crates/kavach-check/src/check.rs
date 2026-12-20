@@ -62,6 +62,7 @@ struct Checker {
     last_expr_stmt: Option<(Span, Ty)>,
     cur_fn: String,
     cur_needs: Vec<Permission>,
+    hint: Option<Ty>,
 }
 
 pub fn check_program(program: &Program) -> CheckResult {
@@ -79,6 +80,7 @@ pub fn check_program_with(program: &Program, manifest: Option<&Manifest>) -> Che
         last_expr_stmt: None,
         cur_fn: String::new(),
         cur_needs: Vec::new(),
+        hint: None,
     };
     c.collect(program);
     for item in &program.items {
@@ -98,6 +100,42 @@ pub fn check_program_with(program: &Program, manifest: Option<&Manifest>) -> Che
     CheckResult {
         env: c.env,
         diagnostics,
+    }
+}
+
+fn strip_needs(t: &Ty) -> Ty {
+    match t {
+        Ty::List(a) => Ty::list(strip_needs(a)),
+        Ty::Option(a) => Ty::option(strip_needs(a)),
+        Ty::Map(a, b) => Ty::map(strip_needs(a), strip_needs(b)),
+        Ty::Result(a, b) => Ty::result(strip_needs(a), strip_needs(b)),
+        Ty::Fn(f) => Ty::Fn(Box::new(FnTy {
+            params: f.params.iter().map(strip_needs).collect(),
+            ret: strip_needs(&f.ret),
+            needs: Vec::new(),
+        })),
+        other => other.clone(),
+    }
+}
+
+fn needs_gap(expected: &Ty, actual: &Ty) -> Option<Vec<Permission>> {
+    match (expected, actual) {
+        (Ty::List(a), Ty::List(b)) | (Ty::Option(a), Ty::Option(b)) => needs_gap(a, b),
+        (Ty::Map(a1, b1), Ty::Map(a2, b2)) | (Ty::Result(a1, b1), Ty::Result(a2, b2)) => {
+            needs_gap(a1, a2).or_else(|| needs_gap(b1, b2))
+        }
+        (Ty::Fn(e), Ty::Fn(a)) => {
+            let extra = kavach_perm::missing(&a.needs, &e.needs);
+            if !extra.is_empty() {
+                return Some(extra);
+            }
+            e.params
+                .iter()
+                .zip(&a.params)
+                .find_map(|(x, y)| needs_gap(y, x))
+                .or_else(|| needs_gap(&e.ret, &a.ret))
+        }
+        _ => None,
     }
 }
 
@@ -525,6 +563,7 @@ impl Checker {
             );
         }
         self.scopes = vec![scope];
+        self.hint = Some(sig.ret.clone());
         let body_ty = self.block(&f.body);
         let body_ty = self.subst.resolve(&body_ty);
         if body_ty != Ty::Never && !self.subst.unify(&sig.ret, &body_ty) {
@@ -850,36 +889,30 @@ impl Checker {
     }
 
     fn mismatch(&mut self, span: Span, expected: &Ty, actual: &Ty, context: &str) {
-        if let (Ty::Fn(ef), Ty::Fn(af)) = (self.subst.resolve(expected), self.subst.resolve(actual))
-            && ef.params == af.params
-            && ef.ret == af.ret
-        {
-            let extra = kavach_perm::missing(&af.needs, &ef.needs);
-            let d = if extra.is_empty() {
-                Diagnostic::new(
-                    Code::E0202,
-                    span,
-                    format!(
-                        "{context}: function types must declare the same permissions: expected {}, found {}",
-                        Ty::Fn(ef.clone()),
-                        Ty::Fn(af.clone())
-                    ),
-                )
-                .with_suggestion("only a named function passed directly may need fewer permissions than its type")
-            } else {
-                Diagnostic::new(
+        let (re, ra) = (self.subst.resolve(expected), self.subst.resolve(actual));
+        if strip_needs(&re) == strip_needs(&ra) {
+            let d = match needs_gap(&re, &ra) {
+                Some(extra) => Diagnostic::new(
                     Code::E0303,
                     span,
                     format!(
-                        "{context}: this function value needs {}, but the expected type {} allows {}",
-                        kavach_perm::render_list(&extra),
-                        Ty::Fn(ef.clone()),
-                        kavach_perm::render_list(&ef.needs)
+                        "{context}: this value holds a function that needs {}, but the expected type {re} does not allow it",
+                        kavach_perm::render_list(&extra)
                     ),
                 )
                 .with_missing(extra.iter().map(ToString::to_string).collect())
                 .with_chain(vec![self.cur_fn.clone()])
-                .with_suggestion("use a function type whose needs clause covers these permissions")
+                .with_suggestion("use a function type whose needs clause covers these permissions"),
+                None => Diagnostic::new(
+                    Code::E0202,
+                    span,
+                    format!(
+                        "{context}: function types must declare the same permissions: expected {re}, found {ra}"
+                    ),
+                )
+                .with_suggestion(
+                    "only a named function passed directly may need fewer permissions than its type",
+                ),
             };
             self.diags.push(d);
             return;
@@ -917,6 +950,26 @@ impl Checker {
         }
     }
 
+    fn fn_ref_exceeds(&mut self, f: &str, span: Span, extra: &[Permission], exp: &FnTy) {
+        let list = kavach_perm::render_list(extra);
+        self.diags.push(
+            Diagnostic::new(
+                Code::E0303,
+                span,
+                format!(
+                    "`{f}` needs {list}, but it is used as {}, which allows {}",
+                    Ty::Fn(Box::new(exp.clone())),
+                    kavach_perm::render_list(&exp.needs)
+                ),
+            )
+            .with_missing(extra.iter().map(ToString::to_string).collect())
+            .with_chain(vec![self.cur_fn.clone(), f.to_string()])
+            .with_suggestion(format!(
+                "pass a function that needs no more than the type allows, or add {list} to the type's needs clause"
+            )),
+        );
+    }
+
     fn expect(&mut self, e: &Expr, expected: &Ty, context: &str) -> Ty {
         if let Some(f) = self.fn_ref(e)
             && let Ty::Fn(exp) = self.subst.resolve(expected)
@@ -924,23 +977,8 @@ impl Checker {
             let sig = self.env.fns[f].clone();
             let extra = kavach_perm::missing(&sig.needs, &exp.needs);
             if !extra.is_empty() {
-                let list = kavach_perm::render_list(&extra);
-                self.diags.push(
-                    Diagnostic::new(
-                        Code::E0303,
-                        e.span,
-                        format!(
-                            "`{f}` needs {list}, but it is used as {}, which allows {}",
-                            Ty::Fn(exp.clone()),
-                            kavach_perm::render_list(&exp.needs)
-                        ),
-                    )
-                    .with_missing(extra.iter().map(ToString::to_string).collect())
-                    .with_chain(vec![self.cur_fn.clone(), f.to_string()])
-                    .with_suggestion(format!(
-                        "pass a function that needs no more than the type allows, or add {list} to the type's needs clause"
-                    )),
-                );
+                let f = f.to_string();
+                self.fn_ref_exceeds(&f, e.span, &extra, &exp);
                 return Ty::Unknown;
             }
             let actual = Ty::Fn(Box::new(FnTy {
@@ -955,6 +993,7 @@ impl Checker {
             }
             return actual;
         }
+        self.hint = Some(expected.clone());
         let actual = self.expr(e);
         if self.subst.shallow(&actual) == Ty::Never {
             return expected.clone();
@@ -971,6 +1010,7 @@ impl Checker {
     }
 
     fn block(&mut self, b: &Block) -> Ty {
+        let hint = self.hint.take();
         self.scopes.push(HashMap::new());
         let mut diverges = false;
         for s in &b.stmts {
@@ -980,6 +1020,7 @@ impl Checker {
         }
         let t = match &b.tail {
             Some(e) => {
+                self.hint = hint;
                 let t = self.expr(e);
                 if diverges { Ty::Never } else { t }
             }
@@ -1196,14 +1237,41 @@ impl Checker {
         }
     }
 
+    fn hinted_fn_ref(&mut self, n: &str, span: Span, hint: &Option<Ty>) -> Option<Ty> {
+        let Ty::Fn(h) = self.subst.resolve(hint.as_ref()?) else {
+            return None;
+        };
+        if self.lookup(n).is_some() {
+            return None;
+        }
+        let sig = self.env.fns.get(n)?.clone();
+        let extra = kavach_perm::missing(&sig.needs, &h.needs);
+        if !extra.is_empty() {
+            self.fn_ref_exceeds(n, span, &extra, &h);
+            return Some(Ty::Unknown);
+        }
+        Some(Ty::Fn(Box::new(FnTy {
+            params: sig.params.iter().map(|(_, t)| t.clone()).collect(),
+            ret: sig.ret.clone(),
+            needs: h.needs.clone(),
+        })))
+    }
+
     fn expr(&mut self, e: &Expr) -> Ty {
+        let hint = self.hint.take();
         match &e.kind {
             ExprKind::Int(_) => Ty::Int,
             ExprKind::Str(_) => Ty::Str,
             ExprKind::Bool(_) => Ty::Bool,
             ExprKind::Unit => Ty::Unit,
-            ExprKind::Paren(inner) => self.expr(inner),
-            ExprKind::Name(n) => self.name(n, e.span),
+            ExprKind::Paren(inner) => {
+                self.hint = hint;
+                self.expr(inner)
+            }
+            ExprKind::Name(n) => match self.hinted_fn_ref(n, e.span, &hint) {
+                Some(t) => t,
+                None => self.name(n, e.span),
+            },
             ExprKind::TypeName(n) => self.type_name_value(n, e.span),
             ExprKind::List(items) => {
                 let elem = self.subst.fresh();
@@ -1228,6 +1296,7 @@ impl Checker {
             ExprKind::Try(inner) => self.try_op(inner, e.span),
             ExprKind::If { cond, then, els } => {
                 self.expect(cond, &Ty::Bool, "an `if` condition must be Bool");
+                self.hint = hint.clone();
                 let t1 = self.block(then);
                 match els {
                     None => {
@@ -1244,6 +1313,7 @@ impl Checker {
                         Ty::Unit
                     }
                     Some(Else::Block(b)) => {
+                        self.hint = hint;
                         let t2 = self.block(b);
                         self.join(
                             t1,
@@ -1253,6 +1323,7 @@ impl Checker {
                         )
                     }
                     Some(Else::If(nested)) => {
+                        self.hint = hint;
                         let t2 = self.expr(nested);
                         self.join(
                             t1,
@@ -1263,8 +1334,11 @@ impl Checker {
                     }
                 }
             }
-            ExprKind::Match { scrutinee, arms } => self.match_expr(scrutinee, arms, e.span),
-            ExprKind::Block(b) => self.block(b),
+            ExprKind::Match { scrutinee, arms } => self.match_expr(scrutinee, arms, e.span, hint),
+            ExprKind::Block(b) => {
+                self.hint = hint;
+                self.block(b)
+            }
         }
     }
 
@@ -1937,13 +2011,14 @@ impl Checker {
         }
     }
 
-    fn match_expr(&mut self, scrutinee: &Expr, arms: &[Arm], span: Span) -> Ty {
+    fn match_expr(&mut self, scrutinee: &Expr, arms: &[Arm], span: Span, hint: Option<Ty>) -> Ty {
         let st = self.expr(scrutinee);
         let mut result: Option<Ty> = None;
         for arm in arms {
             self.scopes.push(HashMap::new());
             let mut bound = HashMap::new();
             self.pattern(&arm.pattern, &st, &mut bound);
+            self.hint = hint.clone();
             let t = self.expr(&arm.body);
             self.scopes.pop();
             result = Some(match result {
