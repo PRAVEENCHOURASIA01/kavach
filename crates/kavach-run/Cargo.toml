@@ -16,3 +16,4 @@ wat.workspace = true
 kavach-syntax.workspace = true
 kavach-check.workspace = true
 kavach-codegen.workspace = true
+toml.workspace = true

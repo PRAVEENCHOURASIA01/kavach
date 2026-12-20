@@ -645,6 +645,7 @@ dependencies = [
  "kavach-codegen",
  "kavach-perm",
  "kavach-syntax",
+ "toml",
  "wasmtime",
  "wat",
 ]
