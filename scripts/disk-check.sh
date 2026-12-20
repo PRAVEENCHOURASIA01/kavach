@@ -17,6 +17,11 @@ else
   echo "cache:   $cache_dir (absent)"
 fi
 
+if [ -d "$project_dir/target" ]; then
+  echo "FAIL: $project_dir/target exists; cargo was run from outside the repo and ignored .cargo/config.toml. Delete it."
+  exit 1
+fi
+
 large=$(find "$project_dir" -path "$project_dir/.git" -prune -o -type f -size +5M -print)
 if [ -n "$large" ]; then
   echo "FAIL: files over 5 MB in project:"

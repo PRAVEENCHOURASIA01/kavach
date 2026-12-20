@@ -50,7 +50,7 @@ fn main() -> Unit needs stdout {
 - `if` and `match` are expressions. `if` without `else` must be `Unit`.
 - Struct values: `Point(x: 1, y: 2)` (all fields, in order). Read with `p.x`. No methods, no `impl`.
 - Variants are written bare: `Circle(2)`, never `Shape::Circle(2)`. Variant names are global.
-- No closures, no lambdas, no generics, no traits, no references, no `&`, no indexing `xs[i]`, no `.method()` calls on values. Call library functions as `module.function(args)`.
+- Not in Kavach: `let mut`, `while let`, `if let`, `+=`, macros (`println!`, `format!`, `vec!`), `::` paths, `..` ranges, indexing `xs[i]`, `.method()` calls on values, closures, generics, traits, references, `&`. Call library functions as `module.function(args)`.
 - A non-`Unit` result must be used or discarded: `let _ = f();`.
 - `match` must cover every case; use `_` as a catch-all. Patterns: `_`, a name, a literal, `Variant(p, ...)`.
 - Assignment is a statement, not an expression: in a match arm write `Some(x) => { total = total + x; }`.

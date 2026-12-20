@@ -472,6 +472,46 @@ pub fn lex(source: &str) -> Lexed {
             });
             continue;
         }
+        if c == b'!'
+            && i > 0
+            && is_ident_byte(bytes[i - 1])
+            && matches!(bytes.get(i + 1), Some(b'(' | b'['))
+        {
+            let mut name_start = i;
+            while name_start > 0 && is_ident_byte(bytes[name_start - 1]) {
+                name_start -= 1;
+            }
+            let name = &source[name_start..i];
+            let hint = match name {
+                "println" | "print" => {
+                    "write with `stdout.println(text)` or `stdout.print(text)`; build the text with `++` and `int.to_str(n)`"
+                }
+                "eprintln" | "eprint" => {
+                    "Kavach has no stderr; return `Err(...)` from main to report an error"
+                }
+                "format" => "build strings with `++`, converting numbers with `int.to_str(n)`",
+                "vec" => "write a list literal: `[1, 2, 3]`",
+                "panic" | "unreachable" | "todo" | "assert" | "assert_eq" => {
+                    "return an `Err(...)` value instead"
+                }
+                _ => "Kavach has no macros; call a function instead",
+            };
+            diagnostics.push(
+                Diagnostic::new(
+                    Code::E0101,
+                    Span::new(name_start, i + 1),
+                    format!("Kavach has no macros: `{name}!`"),
+                )
+                .with_suggestion(hint),
+            );
+            if bytes.get(i + 1) == Some(&b'[')
+                && tokens.last().is_some_and(|t| t.span.end as usize == i)
+            {
+                tokens.pop();
+            }
+            i += 1;
+            continue;
+        }
         let substitute = match two {
             Some((b'&', b'&')) => Some((Tok::And, 2, "`&&` is written `and` in Kavach")),
             Some((b'|', b'|')) => Some((Tok::Or, 2, "`||` is written `or` in Kavach")),
@@ -517,4 +557,8 @@ pub fn lex(source: &str) -> Lexed {
         comments,
         diagnostics,
     }
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
 }

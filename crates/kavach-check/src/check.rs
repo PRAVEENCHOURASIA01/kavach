@@ -1631,10 +1631,39 @@ impl Checker {
                         _ => "value".to_string(),
                     };
                     let rest = if args.is_empty() { "" } else { ", ..." };
-                    d = d.with_suggestion(format!(
-                        "call the module function instead: `{m}.{}({subject}{rest})`",
-                        name.text
-                    ));
+                    let known = crate::builtins::module_functions(m).contains(&name.text.as_str());
+                    let hint = if known {
+                        format!(
+                            "call the module function instead: `{m}.{}({subject}{rest})`",
+                            name.text
+                        )
+                    } else {
+                        match (m, name.text.as_str()) {
+                            ("map", "is_empty") => {
+                                format!("there is no `map.is_empty`; use `list.len(map.keys({subject})) == 0`")
+                            }
+                            ("str" | "list", "is_empty") => {
+                                format!("there is no `{m}.is_empty`; use `{m}.len({subject}) == 0`")
+                            }
+                            ("str", "to_string" | "clone" | "to_owned" | "as_str") => {
+                                format!("`{subject}` is already a Str; use it directly")
+                            }
+                            ("str", "push_str") => format!("strings are immutable; write `{subject} = {subject} ++ more;` with `var`"),
+                            ("str", "chars" | "bytes") => "there is no character iteration; use `str.slice`, `str.split` or `str.words`".to_string(),
+                            ("str", "parse") => format!("use `int.parse({subject})`, which returns `Result<Int, Error>`"),
+                            ("list" | "str", "iter" | "into_iter") => format!("loop directly: `for x in {subject} {{ ... }}`"),
+                            ("list", "first") => format!("use `list.get({subject}, 0)`"),
+                            ("map", "insert") => format!("use `{subject} = map.set({subject}, key, value);`"),
+                            ("map", "contains_key") => format!("use `map.has({subject}, key)`"),
+                            ("int", "to_string") => format!("use `int.to_str({subject})`"),
+                            _ => format!(
+                                "there is no `{m}.{}`; the {m} functions are: {}",
+                                name.text,
+                                crate::builtins::module_functions(m).join(", ")
+                            ),
+                        }
+                    };
+                    d = d.with_suggestion(hint);
                 }
                 self.diags.push(d);
                 for a in args {

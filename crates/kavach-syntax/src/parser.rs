@@ -427,6 +427,21 @@ impl Parser {
                 );
                 return Err(());
             }
+            Tok::LParen if self.peek_at(1) == &Tok::RParen => {
+                let span = Span::new(
+                    self.tokens[self.pos].span.start as usize,
+                    self.tokens[self.pos + 1].span.end as usize,
+                );
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::E0101,
+                        span,
+                        "`()` is a value; its type is written `Unit`",
+                    )
+                    .with_suggestion("use `Unit`"),
+                );
+                return Err(());
+            }
             _ => {
                 self.unexpected("a type");
                 return Err(());
@@ -681,6 +696,24 @@ impl Parser {
     fn stmt(&mut self) -> PResult<StmtOrTail> {
         let start = self.span();
         let kind = match self.peek().clone() {
+            Tok::Let if matches!(self.peek_at(1), Tok::Ident(m) if m == "mut") => {
+                self.bump();
+                let span = self.bump().span;
+                self.diags.push(
+                    Diagnostic::new(Code::E0101, span, "Kavach has no `let mut`")
+                        .with_suggestion("write `var name = value;` for a variable you assign again later; `let` is for values that never change"),
+                );
+                let name = self.value_name("a variable name")?;
+                let ty = if self.eat(&Tok::Colon) {
+                    Some(self.type_expr()?)
+                } else {
+                    None
+                };
+                self.expect(&Tok::Eq)?;
+                let value = self.expr()?;
+                self.expect(&Tok::Semi)?;
+                StmtKind::Var { name, ty, value }
+            }
             Tok::Let => {
                 self.bump();
                 let target = if self.at(&Tok::Underscore) {
@@ -713,6 +746,14 @@ impl Parser {
             }
             Tok::While => {
                 self.bump();
+                if self.at(&Tok::Let) {
+                    let span = self.span();
+                    self.diags.push(
+                        Diagnostic::new(Code::E0101, span, "Kavach has no `while let`")
+                            .with_suggestion("loop with a flag and a `match`: `var done = false; while not done { match stdin.read_line() { Some(line) => { ... } None => { done = true; } } }`"),
+                    );
+                    return Err(());
+                }
                 let cond = self.expr()?;
                 self.expect_block_start()?;
                 let body = self.block()?;
@@ -750,6 +791,25 @@ impl Parser {
                 self.bump();
                 self.expect(&Tok::Semi)?;
                 StmtKind::Continue
+            }
+            Tok::Ident(name)
+                if matches!(
+                    self.peek_at(1),
+                    Tok::Plus | Tok::Minus | Tok::Star | Tok::Slash | Tok::Percent | Tok::PlusPlus
+                ) && self.peek_at(2) == &Tok::Eq
+                    && self.tokens[self.pos + 1].span.end
+                        == self.tokens[self.pos + 2].span.start =>
+            {
+                let op = self.peek_at(1).text();
+                let span = Span::new(
+                    self.tokens[self.pos + 1].span.start as usize,
+                    self.tokens[self.pos + 2].span.end as usize,
+                );
+                self.diags.push(
+                    Diagnostic::new(Code::E0101, span, format!("Kavach has no `{op}=`"))
+                        .with_suggestion(format!("write `{name} = {name} {op} value;`")),
+                );
+                return Err(());
             }
             Tok::Ident(_) if self.peek_at(1) == &Tok::Eq => {
                 let name = self.value_name("a variable name")?;
@@ -980,6 +1040,32 @@ impl Parser {
                         span: self.since(start),
                     };
                 }
+                Tok::Dot if self.peek_at(1) == &Tok::Dot => {
+                    let span = self.span();
+                    self.diags.push(
+                        Diagnostic::new(Code::E0101, span, "Kavach has no `..` ranges")
+                            .with_suggestion("use `list.range(from, to)`, which excludes `to`: `for i in list.range(0, n) { ... }`"),
+                    );
+                    return Err(());
+                }
+                Tok::Colon if self.peek_at(1) == &Tok::Colon => {
+                    let span = self.span();
+                    self.diags.push(
+                        Diagnostic::new(Code::E0101, span, "Kavach has no `::` paths")
+                            .with_suggestion("write enum variants bare, as in `Circle(2)` or `None`, and call library functions as `module.function(...)`"),
+                    );
+                    return Err(());
+                }
+                Tok::LBracket => {
+                    let span = self.span();
+                    self.diags.push(
+                        Diagnostic::new(Code::E0101, span, "Kavach has no indexing with `[...]`")
+                            .with_suggestion(
+                                "use `list.get(xs, i)`, which returns `Option`, and `match` on it",
+                            ),
+                    );
+                    return Err(());
+                }
                 Tok::Dot => {
                     self.bump();
                     let name = match self.peek().clone() {
@@ -1076,6 +1162,14 @@ impl Parser {
 
     fn if_expr(&mut self) -> PResult<Expr> {
         let start = self.expect(&Tok::If)?;
+        if self.at(&Tok::Let) {
+            let span = self.span();
+            self.diags.push(
+                Diagnostic::new(Code::E0101, span, "Kavach has no `if let`")
+                    .with_suggestion("use `match value { Some(x) => ..., None => ... }`"),
+            );
+            return Err(());
+        }
         let cond = self.expr()?;
         self.expect_block_start()?;
         let then = self.block()?;

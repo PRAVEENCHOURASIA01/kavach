@@ -262,6 +262,7 @@ pub fn solve(config: &Config, log: &mut dyn FnMut(&str)) -> Result<Run, (u8, Str
     let mut last: Option<(String, String)> = None;
     let mut outcome = Outcome::GaveUp;
     let mut attempts = 0;
+    let mut seen: Vec<String> = Vec::new();
 
     for n in 1..=config.max_attempts {
         attempts = n;
@@ -363,9 +364,12 @@ pub fn solve(config: &Config, log: &mut dyn FnMut(&str)) -> Result<Run, (u8, Str
                     if codes.len() == 1 { "" } else { "s" },
                     codes.join(", ")
                 ));
+                let rendered: Vec<String> = reports.iter().map(|r| r.render()).collect();
+                let repeated = seen.contains(&source);
+                seen.push(source.clone());
                 last = Some((
                     reply.content.clone(),
-                    prompt::diagnostics_message(&json_lines),
+                    prompt::diagnostics_message(&json_lines, &rendered, repeated),
                 ));
             }
         }

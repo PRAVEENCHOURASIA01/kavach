@@ -1,0 +1,6 @@
+[package]
+name = "line-stats"
+
+[permissions]
+fs_read = ["./data"]
+stdout = true

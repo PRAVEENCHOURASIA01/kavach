@@ -1,0 +1,6 @@
+[package]
+name = "number-lines"
+
+[permissions]
+stdin = true
+stdout = true

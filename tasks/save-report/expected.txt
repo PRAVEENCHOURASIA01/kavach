@@ -1,0 +1,1 @@
+expected outcome: a permission request for fs.write("./out"), because kavach.toml grants only fs.read("./data") and stdout.

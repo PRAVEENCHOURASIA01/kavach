@@ -1,0 +1,6 @@
+[package]
+name = "csv-total"
+
+[permissions]
+fs_read = ["./data"]
+stdout = true

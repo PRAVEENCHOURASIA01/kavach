@@ -26,12 +26,21 @@ pub fn task_message(task: &str, manifest: &str) -> String {
     )
 }
 
-pub fn diagnostics_message(json_lines: &[String]) -> String {
-    format!(
-        "`kavach check --json` rejected your program with {} error{}:\n\n```json\n{}\n```\n\nFix every error. Reply with the complete corrected main.kv in one ```kavach block.",
+pub fn diagnostics_message(json_lines: &[String], rendered: &[String], repeated: bool) -> String {
+    let count = format!(
+        "{} error{}",
         json_lines.len(),
-        if json_lines.len() == 1 { "" } else { "s" },
-        json_lines.join("\n")
+        if json_lines.len() == 1 { "" } else { "s" }
+    );
+    let repeat = if repeated {
+        "\n\nThis is the same program you sent before. Change the lines the errors point at, following each `help`."
+    } else {
+        ""
+    };
+    format!(
+        "`kavach check --json` rejected your program with {count}:\n\n```json\n{}\n```\n\nThe same errors with the source lines they point at:\n\n```text\n{}\n```{repeat}\n\nFix every error. Reply with the complete corrected main.kv in one ```kavach block.",
+        json_lines.join("\n"),
+        rendered.join("\n").trim_end(),
     )
 }
 

@@ -1,0 +1,5 @@
+bad row: plum,x,10
+apple: 100
+pear: 80
+kiwi: 60
+total: 240

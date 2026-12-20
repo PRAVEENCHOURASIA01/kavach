@@ -1,0 +1,6 @@
+[package]
+name = "word-freq"
+
+[permissions]
+fs_read = ["./data"]
+stdout = true
