@@ -166,6 +166,7 @@ pub fn perform(
             }
             file_op(parent, name, op, data).map_err(fail)
         }
+        Target::Dir(d) if rel_path.is_empty() => dir_op(d, &rel_grant, op, data).map_err(fail),
         Target::Dir(d) => {
             let base = if rel_grant.is_empty() {
                 d.try_clone()

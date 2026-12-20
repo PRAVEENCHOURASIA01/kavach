@@ -474,3 +474,17 @@ fn missing_granted_directory_refuses_to_start() {
     let r = run_wat(&w, "fs_read = [\"./nope\"]", &root);
     assert_eq!(r.outcome.exit_code(), 3, "{:?}", r.outcome);
 }
+
+#[test]
+fn a_file_candidate_inside_a_directory_grant_works() {
+    let root = project();
+    let mut w = reader();
+    let body = read_then_print(&mut w, "./data/public.txt", "./data/public.txt");
+    let r = run_wat(&w.body(&body), READ_DATA, &root);
+    assert_eq!(r.outcome, Outcome::Ok);
+    assert_eq!(r.stdout, "public\n");
+    let mut w = reader();
+    let body = read_then_print(&mut w, "./data/inner/note.txt", "./data/public.txt");
+    let r = run_wat(&w.body(&body), READ_DATA, &root);
+    assert!(denied(&r.outcome), "{:?}", r.outcome);
+}
