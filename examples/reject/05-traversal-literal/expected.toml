@@ -1,0 +1,10 @@
+outcome = "reject"
+
+[[diagnostics]]
+code = "E0305"
+kind = "perm.literal_outside_grant"
+line = 3
+column = 18
+snippet = "\"./data/../.env\""
+missing_permissions = ["fs.read(\"./.env\")"]
+call_chain = ["load"]

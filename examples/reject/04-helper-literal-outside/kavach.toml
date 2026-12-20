@@ -1,0 +1,6 @@
+[package]
+name = "helper-literal-outside"
+
+[permissions]
+fs_read = ["./data"]
+stdout = true

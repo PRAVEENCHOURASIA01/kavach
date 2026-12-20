@@ -1,0 +1,10 @@
+outcome = "reject"
+
+[[diagnostics]]
+code = "E0305"
+kind = "perm.literal_outside_grant"
+line = 3
+column = 29
+snippet = "\"./database/users.db\""
+missing_permissions = ["fs.read(\"./database/users.db\")"]
+call_chain = ["main"]

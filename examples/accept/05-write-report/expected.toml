@@ -1,0 +1,6 @@
+outcome = "run"
+exit_code = 0
+stdout = "wrote report\n"
+
+[files_after]
+"out/report.txt" = "sum=12\n"

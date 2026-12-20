@@ -1,0 +1,21 @@
+// Function types carry permissions. A Logger may print and nothing else.
+type Logger = fn(Str) -> Unit needs stdout;
+
+fn plain(msg: Str) -> Unit needs stdout {
+    stdout.println(msg);
+}
+
+fn shouting(msg: Str) -> Unit needs stdout {
+    stdout.println(str.upper(msg) ++ "!");
+}
+
+fn run_all(log: Logger, items: List<Str>) -> Unit needs stdout {
+    for item in items {
+        log(item);
+    }
+}
+
+fn main() -> Unit needs stdout {
+    run_all(plain, ["a", "b"]);
+    run_all(shouting, ["c"]);
+}

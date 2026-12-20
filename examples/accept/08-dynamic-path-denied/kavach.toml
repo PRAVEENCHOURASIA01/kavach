@@ -1,0 +1,6 @@
+[package]
+name = "dynamic-path-denied"
+
+[permissions]
+fs_read = ["./data"]
+stdout = true

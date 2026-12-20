@@ -1,0 +1,6 @@
+[package]
+name = "word-count"
+
+[permissions]
+fs_read = ["./data"]
+stdout = true

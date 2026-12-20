@@ -1,0 +1,15 @@
+// b declares nothing but calls a, which prints. Recursion does not hide it.
+fn a(n: Int) -> Unit needs stdout {
+    if n > 0 {
+        stdout.println(int.to_str(n));
+        b(n - 1);
+    }
+}
+
+fn b(n: Int) -> Unit {
+    a(n);
+}
+
+fn main() -> Unit needs stdout {
+    a(3);
+}

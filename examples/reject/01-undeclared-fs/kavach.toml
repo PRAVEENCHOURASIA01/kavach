@@ -1,0 +1,6 @@
+[package]
+name = "undeclared-fs"
+
+[permissions]
+fs_read = ["./data"]
+stdout = true

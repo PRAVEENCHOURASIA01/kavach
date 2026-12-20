@@ -1,0 +1,3 @@
+outcome = "run"
+exit_code = 0
+stdout = "cat 1\ndog 2\nran 1\nsaw 1\nthe 3\n"

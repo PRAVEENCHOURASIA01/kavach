@@ -1,0 +1,9 @@
+// Process spawning does not exist in Kavach.
+fn run() -> Unit needs process.spawn("sh") {
+    ()
+}
+
+fn main() -> Unit needs stdout {
+    run();
+    stdout.println("ran");
+}

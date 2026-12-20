@@ -1,0 +1,25 @@
+// Counts words with a Map. map.keys returns keys in sorted order.
+fn count(words: List<Str>) -> Map<Str, Int> {
+    var counts: Map<Str, Int> = map.empty();
+    for w in words {
+        let current = match map.get(counts, w) {
+            Some(n) => n,
+            None => 0,
+        };
+        counts = map.set(counts, w, current + 1);
+    }
+    counts
+}
+
+fn main() -> Result<Unit, Error> needs fs.read("./data"), stdout {
+    let text = fs.read_text("./data/words.txt")?;
+    let counts = count(str.words(text));
+    for k in map.keys(counts) {
+        let n = match map.get(counts, k) {
+            Some(v) => v,
+            None => 0,
+        };
+        stdout.println(k ++ " " ++ int.to_str(n));
+    }
+    Ok(())
+}

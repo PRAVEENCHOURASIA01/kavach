@@ -1,0 +1,6 @@
+// Fetches from a local test server on the one granted host and port.
+fn main() -> Result<Unit, Error> needs net.connect("localhost:8080"), stdout {
+    let resp = net.http_get("http://localhost:8080/status")?;
+    stdout.println(int.to_str(resp.status) ++ " " ++ resp.body);
+    Ok(())
+}

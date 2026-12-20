@@ -1,0 +1,9 @@
+// Paths built at run time are allowed. The runtime checks each one against ./data.
+fn main() -> Result<Unit, Error> needs fs.read("./data"), stdout {
+    for name in fs.list_dir("./data/notes")? {
+        let path = "./data/notes/" ++ name;
+        let text = fs.read_text(path)?;
+        stdout.println(name ++ ": " ++ str.trim(text));
+    }
+    Ok(())
+}

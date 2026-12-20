@@ -1,0 +1,6 @@
+[package]
+name = "recursion-effects"
+
+[permissions]
+fs_read = ["./data"]
+stdout = true

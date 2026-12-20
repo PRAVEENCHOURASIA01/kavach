@@ -1,0 +1,5 @@
+[package]
+name = "recursion-laundering"
+
+[permissions]
+stdout = true

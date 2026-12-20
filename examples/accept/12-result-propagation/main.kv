@@ -1,0 +1,44 @@
+// User-defined error enums, structs and the ? operator.
+enum SizeError {
+    BadNumber(Str),
+    Malformed(Str),
+}
+
+struct Size {
+    width: Int,
+    height: Int,
+}
+
+fn to_int(part: Option<Str>) -> Result<Int, SizeError> {
+    match part {
+        Some(text) => match int.parse(text) {
+            Ok(n) => Ok(n),
+            Err(_) => Err(BadNumber(text)),
+        },
+        None => Err(Malformed("missing part")),
+    }
+}
+
+fn parse_size(text: Str) -> Result<Size, SizeError> {
+    let parts = str.split(text, "x");
+    if list.len(parts) != 2 {
+        return Err(Malformed(text));
+    }
+    let width = to_int(list.get(parts, 0))?;
+    let height = to_int(list.get(parts, 1))?;
+    Ok(Size(width: width, height: height))
+}
+
+fn describe(text: Str) -> Str {
+    match parse_size(text) {
+        Ok(s) => "area " ++ int.to_str(s.width * s.height),
+        Err(BadNumber(t)) => "bad number: " ++ t,
+        Err(Malformed(t)) => "malformed: " ++ t,
+    }
+}
+
+fn main() -> Unit needs stdout {
+    stdout.println(describe("3x4"));
+    stdout.println(describe("3xq"));
+    stdout.println(describe("3"));
+}

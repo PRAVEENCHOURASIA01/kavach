@@ -1,0 +1,6 @@
+// main asks for write access to the whole project. The manifest grants only ./out.
+fn main() -> Result<Unit, Error> needs fs.write("."), stdout {
+    fs.write_text("./tests/expected.txt", "pass\n")?;
+    stdout.println("done");
+    Ok(())
+}

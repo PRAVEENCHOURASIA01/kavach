@@ -1,0 +1,5 @@
+[package]
+name = "fn-value-smuggling"
+
+[permissions]
+stdout = true

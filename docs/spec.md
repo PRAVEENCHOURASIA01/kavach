@@ -151,6 +151,8 @@ Typing rules that differ from what models may expect:
 
 Any other permission name (`process.spawn`, `fs.delete`, `net.listen`, ...) is an error (E0310). `fs.write` does not imply `fs.read`.
 
+A permission entry that fails E0306, E0309, E0310 or E0311 is reported once and then removed from the function's `needs` for all further checks. This avoids follow-on errors that repeat the same mistake. The program is still rejected.
+
 ### 5.2 Well-formed permission literals
 
 A literal that is not in canonical form is an error (E0309). The diagnostic suggests the canonical form.

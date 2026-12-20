@@ -1,0 +1,6 @@
+[package]
+name = "stdin-filter"
+
+[permissions]
+stdout = true
+stdin = true

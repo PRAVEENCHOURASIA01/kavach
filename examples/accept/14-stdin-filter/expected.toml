@@ -1,0 +1,4 @@
+outcome = "run"
+exit_code = 0
+stdin = "ok start\nerror: disk\nok\nerror: net\n"
+stdout = "error: disk\nerror: net\nmatches: 2\n"

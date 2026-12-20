@@ -1,0 +1,7 @@
+[package]
+name = "write-report"
+
+[permissions]
+fs_read = ["./data"]
+fs_write = ["./out"]
+stdout = true

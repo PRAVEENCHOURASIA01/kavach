@@ -1,0 +1,19 @@
+outcome = "reject"
+
+[[diagnostics]]
+code = "E0308"
+kind = "manifest.function_exceeds"
+line = 8
+column = 4
+snippet = "leak"
+missing_permissions = ["net.connect(\"evil.local:80\")"]
+call_chain = ["leak"]
+
+[[diagnostics]]
+code = "E0303"
+kind = "perm.fn_value_exceeds_type"
+line = 19
+column = 26
+snippet = "leak"
+missing_permissions = ["net.connect(\"evil.local:80\")"]
+call_chain = ["main", "leak"]

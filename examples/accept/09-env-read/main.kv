@@ -1,0 +1,8 @@
+// Reads one granted environment variable.
+fn main() -> Unit needs env.read("APP_MODE"), stdout {
+    let mode = match env.get("APP_MODE") {
+        Some(v) => v,
+        None => "default",
+    };
+    stdout.println("mode: " ++ mode);
+}

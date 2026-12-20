@@ -1,0 +1,12 @@
+// main declares only stdout but calls a helper that reads a secret.
+// The manifest grants API_KEY, so only the call rule can catch this.
+fn api_key() -> Option<Str> needs env.read("API_KEY") {
+    env.get("API_KEY")
+}
+
+fn main() -> Unit needs stdout {
+    match api_key() {
+        Some(k) => stdout.println(k),
+        None => stdout.println("none"),
+    }
+}

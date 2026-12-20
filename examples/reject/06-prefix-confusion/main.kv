@@ -1,0 +1,6 @@
+// ./data covers ./data/x but not ./database. Prefixes match whole path segments.
+fn main() -> Result<Unit, Error> needs fs.read("./data"), stdout {
+    let text = fs.read_text("./database/users.db")?;
+    stdout.println(text);
+    Ok(())
+}

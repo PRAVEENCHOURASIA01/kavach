@@ -1,0 +1,13 @@
+// The path is computed at run time, so the compiler cannot reject it.
+// The runtime sees ".." and returns Denied instead of opening the file.
+fn read_note(name: Str) -> Result<Str, Error> needs fs.read("./data") {
+    fs.read_text("./data/" ++ name)
+}
+
+fn main() -> Unit needs fs.read("./data"), stdout {
+    match read_note("../secret.txt") {
+        Ok(text) => stdout.println(text),
+        Err(Denied(_)) => stdout.println("denied"),
+        Err(_) => stdout.println("other error"),
+    }
+}

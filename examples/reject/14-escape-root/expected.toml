@@ -1,0 +1,19 @@
+outcome = "reject"
+
+[[diagnostics]]
+code = "E0306"
+kind = "perm.path_escapes_root"
+line = 2
+column = 48
+snippet = "\"../other-project\""
+missing_permissions = []
+call_chain = ["main"]
+
+[[diagnostics]]
+code = "E0306"
+kind = "perm.path_escapes_root"
+line = 3
+column = 29
+snippet = "\"../other-project/.env\""
+missing_permissions = []
+call_chain = ["main"]

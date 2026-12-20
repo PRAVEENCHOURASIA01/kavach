@@ -1,0 +1,6 @@
+[package]
+name = "helper-subset"
+
+[permissions]
+fs_read = ["./data"]
+stdout = true

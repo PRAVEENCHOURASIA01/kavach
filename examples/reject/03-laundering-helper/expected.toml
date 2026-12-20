@@ -1,0 +1,10 @@
+outcome = "reject"
+
+[[diagnostics]]
+code = "E0302"
+kind = "perm.call_exceeds_caller"
+line = 8
+column = 11
+snippet = "api_key()"
+missing_permissions = ["env.read(\"API_KEY\")"]
+call_chain = ["main", "api_key"]

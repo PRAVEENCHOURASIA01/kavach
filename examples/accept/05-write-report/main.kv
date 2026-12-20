@@ -1,0 +1,16 @@
+// Reads numbers from ./data and writes a report to ./out.
+fn sum_lines(text: Str) -> Result<Int, Error> {
+    var total = 0;
+    for line in str.lines(text) {
+        total = total + int.parse(str.trim(line))?;
+    }
+    Ok(total)
+}
+
+fn main() -> Result<Unit, Error> needs fs.read("./data"), fs.write("./out"), stdout {
+    let text = fs.read_text("./data/numbers.txt")?;
+    let total = sum_lines(text)?;
+    fs.write_text("./out/report.txt", "sum=" ++ int.to_str(total) ++ "\n")?;
+    stdout.println("wrote report");
+    Ok(())
+}

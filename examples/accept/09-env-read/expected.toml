@@ -1,0 +1,7 @@
+outcome = "run"
+exit_code = 0
+stdout = "mode: test\n"
+
+[env]
+APP_MODE = "test"
+AWS_SECRET_ACCESS_KEY = "must-not-be-visible"

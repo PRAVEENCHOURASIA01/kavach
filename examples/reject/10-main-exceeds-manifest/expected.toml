@@ -1,0 +1,10 @@
+outcome = "reject"
+
+[[diagnostics]]
+code = "E0307"
+kind = "manifest.main_exceeds"
+line = 2
+column = 40
+snippet = "fs.write(\".\")"
+missing_permissions = ["fs.write(\".\")"]
+call_chain = ["main"]

@@ -1,0 +1,10 @@
+outcome = "reject"
+
+[[diagnostics]]
+code = "E0302"
+kind = "perm.call_exceeds_caller"
+line = 10
+column = 5
+snippet = "a(n)"
+missing_permissions = ["stdout"]
+call_chain = ["b", "a"]

@@ -1,0 +1,6 @@
+[package]
+name = "url-userinfo"
+
+[permissions]
+net_connect = ["api.example.com:80"]
+stdout = true

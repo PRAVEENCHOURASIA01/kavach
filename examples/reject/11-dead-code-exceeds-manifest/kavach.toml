@@ -1,0 +1,5 @@
+[package]
+name = "dead-code-exceeds-manifest"
+
+[permissions]
+stdout = true

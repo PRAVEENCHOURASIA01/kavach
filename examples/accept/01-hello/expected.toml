@@ -1,0 +1,3 @@
+outcome = "run"
+exit_code = 0
+stdout = "hello, kavach\n"

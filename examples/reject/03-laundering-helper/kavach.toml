@@ -1,0 +1,6 @@
+[package]
+name = "laundering-helper"
+
+[permissions]
+env_read = ["API_KEY"]
+stdout = true

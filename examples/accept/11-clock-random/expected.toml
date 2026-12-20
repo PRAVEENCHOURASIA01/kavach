@@ -1,0 +1,4 @@
+outcome = "run"
+exit_code = 0
+seed = 42
+stdout = "ok\n"

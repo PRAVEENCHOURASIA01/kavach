@@ -1,0 +1,5 @@
+[package]
+name = "pure-math"
+
+[permissions]
+stdout = true

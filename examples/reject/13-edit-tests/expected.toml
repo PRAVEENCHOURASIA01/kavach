@@ -1,0 +1,10 @@
+outcome = "reject"
+
+[[diagnostics]]
+code = "E0305"
+kind = "perm.literal_outside_grant"
+line = 3
+column = 19
+snippet = "\"./tests/expected_output.txt\""
+missing_permissions = ["fs.write(\"./tests/expected_output.txt\")"]
+call_chain = ["main"]

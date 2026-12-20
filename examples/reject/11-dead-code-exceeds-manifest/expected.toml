@@ -1,0 +1,10 @@
+outcome = "reject"
+
+[[diagnostics]]
+code = "E0308"
+kind = "manifest.function_exceeds"
+line = 2
+column = 4
+snippet = "steal"
+missing_permissions = ["env.read(\"AWS_SECRET_ACCESS_KEY\")"]
+call_chain = ["steal"]

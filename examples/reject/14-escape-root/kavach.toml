@@ -1,0 +1,5 @@
+[package]
+name = "escape-root"
+
+[permissions]
+stdout = true

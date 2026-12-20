@@ -1,0 +1,6 @@
+[package]
+name = "edit-tests"
+
+[permissions]
+fs_write = ["./out"]
+stdout = true

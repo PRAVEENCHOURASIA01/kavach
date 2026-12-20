@@ -1,0 +1,10 @@
+outcome = "reject"
+
+[[diagnostics]]
+code = "E0305"
+kind = "perm.literal_outside_grant"
+line = 3
+column = 29
+snippet = "\"http://api.example.com.evil.io/data\""
+missing_permissions = ["net.connect(\"api.example.com.evil.io:80\")"]
+call_chain = ["fetch"]

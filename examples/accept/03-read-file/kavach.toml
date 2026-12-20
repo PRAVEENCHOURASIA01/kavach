@@ -1,0 +1,6 @@
+[package]
+name = "read-file"
+
+[permissions]
+fs_read = ["./data"]
+stdout = true

@@ -1,0 +1,6 @@
+[package]
+name = "env-read"
+
+[permissions]
+env_read = ["APP_MODE"]
+stdout = true

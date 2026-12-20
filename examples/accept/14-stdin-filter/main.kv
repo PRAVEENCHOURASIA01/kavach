@@ -1,0 +1,11 @@
+// Reads stdin and prints the lines that contain "error".
+fn main() -> Unit needs stdin, stdout {
+    var count = 0;
+    for line in str.lines(stdin.read_all()) {
+        if str.contains(line, "error") {
+            stdout.println(line);
+            count = count + 1;
+        }
+    }
+    stdout.println("matches: " ++ int.to_str(count));
+}

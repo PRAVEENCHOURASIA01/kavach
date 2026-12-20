@@ -1,0 +1,3 @@
+outcome = "run"
+exit_code = 0
+stdout = "12\n6765\n"

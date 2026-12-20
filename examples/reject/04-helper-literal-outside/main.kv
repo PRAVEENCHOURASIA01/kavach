@@ -1,0 +1,9 @@
+// The helper is granted ./data but names a file in ./secrets.
+fn load() -> Result<Str, Error> needs fs.read("./data") {
+    fs.read_text("./secrets/key.txt")
+}
+
+fn main() -> Result<Unit, Error> needs fs.read("./data"), stdout {
+    stdout.println(load()?);
+    Ok(())
+}

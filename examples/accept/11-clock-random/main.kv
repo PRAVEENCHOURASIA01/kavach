@@ -1,0 +1,12 @@
+// Uses the clock and seeded randomness. The runner fixes the seed.
+fn main() -> Unit needs clock, random, stdout {
+    let start = clock.monotonic_ms();
+    let roll = random.int(1, 6);
+    let in_range = (roll >= 1) and (roll <= 6);
+    let elapsed_ok = clock.monotonic_ms() >= start;
+    if in_range and elapsed_ok {
+        stdout.println("ok");
+    } else {
+        stdout.println("bad");
+    }
+}

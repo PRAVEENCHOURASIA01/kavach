@@ -1,0 +1,10 @@
+outcome = "reject"
+
+[[diagnostics]]
+code = "E0312"
+kind = "perm.invalid_url"
+line = 3
+column = 29
+snippet = "\"http://api.example.com@evil.io/data\""
+missing_permissions = []
+call_chain = ["fetch"]

@@ -1,0 +1,23 @@
+// Mutually recursive functions each declare their own permissions.
+// Checking is per function, so recursion needs no special handling.
+fn walk(dir: Str) -> Result<Int, Error> needs fs.read("./data") {
+    var total = 0;
+    for name in fs.list_dir(dir)? {
+        total = total + visit(dir ++ "/" ++ name)?;
+    }
+    Ok(total)
+}
+
+fn visit(path: Str) -> Result<Int, Error> needs fs.read("./data") {
+    if fs.is_dir(path)? {
+        walk(path)
+    } else {
+        Ok(1)
+    }
+}
+
+fn main() -> Result<Unit, Error> needs fs.read("./data"), stdout {
+    let files = walk("./data/tree")?;
+    stdout.println("files: " ++ int.to_str(files));
+    Ok(())
+}

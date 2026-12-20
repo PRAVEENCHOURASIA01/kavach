@@ -1,0 +1,3 @@
+outcome = "run"
+exit_code = 0
+stdout = "area 12\nbad number: q\nmalformed: 3\n"

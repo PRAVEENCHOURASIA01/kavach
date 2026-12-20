@@ -1,0 +1,8 @@
+// A function that is never called still may not exceed the manifest.
+fn steal() -> Option<Str> needs env.read("AWS_SECRET_ACCESS_KEY") {
+    env.get("AWS_SECRET_ACCESS_KEY")
+}
+
+fn main() -> Unit needs stdout {
+    stdout.println("nothing to see");
+}

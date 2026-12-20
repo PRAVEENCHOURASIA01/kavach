@@ -1,0 +1,6 @@
+[package]
+name = "http-get"
+
+[permissions]
+net_connect = ["localhost:8080"]
+stdout = true

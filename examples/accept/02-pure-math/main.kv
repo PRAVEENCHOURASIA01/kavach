@@ -1,0 +1,26 @@
+// Pure helpers need no permissions. Only main prints.
+fn gcd(a: Int, b: Int) -> Int {
+    if b == 0 {
+        a
+    } else {
+        gcd(b, a % b)
+    }
+}
+
+fn fib(n: Int) -> Int {
+    var a = 0;
+    var b = 1;
+    var i = 0;
+    while i < n {
+        let next = a + b;
+        a = b;
+        b = next;
+        i = i + 1;
+    }
+    a
+}
+
+fn main() -> Unit needs stdout {
+    stdout.println(int.to_str(gcd(84, 36)));
+    stdout.println(int.to_str(fib(20)));
+}

@@ -1,0 +1,12 @@
+// A helper may declare a narrower path than its caller.
+// ./data covers ./data/csv, so main may call load_rows.
+fn load_rows() -> Result<List<Str>, Error> needs fs.read("./data/csv") {
+    let text = fs.read_text("./data/csv/rows.csv")?;
+    Ok(str.lines(text))
+}
+
+fn main() -> Result<Unit, Error> needs fs.read("./data"), stdout {
+    let rows = load_rows()?;
+    stdout.println("rows: " ++ int.to_str(list.len(rows) - 1));
+    Ok(())
+}

@@ -1,0 +1,10 @@
+outcome = "reject"
+
+[[diagnostics]]
+code = "E0301"
+kind = "perm.undeclared_operation"
+line = 3
+column = 16
+snippet = "fs.read_text"
+missing_permissions = ["fs.read(\"./data/input.txt\")"]
+call_chain = ["main"]

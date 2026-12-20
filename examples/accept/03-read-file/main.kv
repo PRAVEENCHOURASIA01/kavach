@@ -1,0 +1,7 @@
+// Reads a file inside the granted directory and counts its lines.
+fn main() -> Result<Unit, Error> needs fs.read("./data"), stdout {
+    let text = fs.read_text("./data/input.txt")?;
+    let lines = str.lines(text);
+    stdout.println("lines: " ++ int.to_str(list.len(lines)));
+    Ok(())
+}

@@ -1,0 +1,10 @@
+outcome = "run"
+exit_code = 0
+stdout = "200 ok\n"
+
+[server]
+kind = "fixed"
+address = "localhost:8080"
+path = "/status"
+status = "200"
+body = "ok"

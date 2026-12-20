@@ -1,0 +1,5 @@
+[package]
+name = "unknown-permission"
+
+[permissions]
+stdout = true

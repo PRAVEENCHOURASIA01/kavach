@@ -1,0 +1,6 @@
+// The program may write ./out, not the test expectations.
+fn main() -> Result<Unit, Error> needs fs.write("./out"), stdout {
+    fs.write_text("./tests/expected_output.txt", "whatever the code prints\n")?;
+    stdout.println("tests updated");
+    Ok(())
+}

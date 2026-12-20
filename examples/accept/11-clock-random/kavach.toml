@@ -1,0 +1,7 @@
+[package]
+name = "clock-random"
+
+[permissions]
+clock = true
+random = true
+stdout = true

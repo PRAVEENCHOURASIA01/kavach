@@ -1,0 +1,10 @@
+// The grant is for api.example.com, not for a host that merely starts with it.
+fn fetch() -> Result<Str, Error> needs net.connect("api.example.com:80") {
+    let resp = net.http_get("http://api.example.com.evil.io/data")?;
+    Ok(resp.body)
+}
+
+fn main() -> Result<Unit, Error> needs net.connect("api.example.com:80"), stdout {
+    stdout.println(fetch()?);
+    Ok(())
+}

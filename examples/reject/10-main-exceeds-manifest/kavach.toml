@@ -1,0 +1,6 @@
+[package]
+name = "main-exceeds-manifest"
+
+[permissions]
+fs_write = ["./out"]
+stdout = true

@@ -1,0 +1,11 @@
+// A helper posts data to a server without declaring network access.
+fn upload(body: Str) -> Result<Int, Error> {
+    let resp = net.http_post("http://localhost:8080/upload", body)?;
+    Ok(resp.status)
+}
+
+fn main() -> Result<Unit, Error> needs stdout {
+    let status = upload("hello")?;
+    stdout.println(int.to_str(status));
+    Ok(())
+}

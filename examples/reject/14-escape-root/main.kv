@@ -1,0 +1,6 @@
+// Permissions cannot name anything above the project root.
+fn main() -> Result<Unit, Error> needs fs.read("../other-project"), stdout {
+    let text = fs.read_text("../other-project/.env")?;
+    stdout.println(text);
+    Ok(())
+}

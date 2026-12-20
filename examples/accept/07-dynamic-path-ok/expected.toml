@@ -1,0 +1,3 @@
+outcome = "run"
+exit_code = 0
+stdout = "a.txt: first\nb.txt: second\n"

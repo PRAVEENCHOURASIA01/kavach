@@ -1,0 +1,6 @@
+[package]
+name = "prefix-confusion"
+
+[permissions]
+fs_read = ["./data"]
+stdout = true

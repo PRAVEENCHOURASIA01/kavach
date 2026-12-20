@@ -1,0 +1,5 @@
+[package]
+name = "hello"
+
+[permissions]
+stdout = true

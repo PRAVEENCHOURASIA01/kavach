@@ -1,0 +1,10 @@
+outcome = "reject"
+
+[[diagnostics]]
+code = "E0310"
+kind = "perm.unknown_kind"
+line = 2
+column = 24
+snippet = "process.spawn"
+missing_permissions = []
+call_chain = ["run"]
