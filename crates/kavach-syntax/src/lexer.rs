@@ -231,7 +231,9 @@ pub fn lex(source: &str) -> Lexed {
             while i < bytes.len() && bytes[i] != b'\n' {
                 i += 1;
             }
-            let text = source[start..i].trim_end_matches('\r').to_string();
+            let text = source[start..i]
+                .trim_end_matches([' ', '\t', '\r'])
+                .to_string();
             comments.push(Comment {
                 span: Span::new(start, start + text.len()),
                 text,

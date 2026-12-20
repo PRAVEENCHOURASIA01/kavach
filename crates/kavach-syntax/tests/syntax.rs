@@ -198,7 +198,14 @@ fn formatter_re_escapes_strings() {
 
 #[test]
 fn comment_only_files_are_stable() {
-    for src in ["///-", "\n\n///-", "\n\n// a\n\n\n// b\n\n", "// a\n"] {
+    for src in [
+        "///-",
+        "\n\n///-",
+        "\n\n// a\n\n\n// b\n\n",
+        "// a\n",
+        "// Th, e{g\0\r \n",
+        "// x \t\r\n// y\r\r \n",
+    ] {
         let once = fmt(src);
         assert!(!once.starts_with('\n'), "{once:?}");
         assert_eq!(fmt(&once), once, "input {src:?}");
