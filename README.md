@@ -6,7 +6,6 @@ Status: Phase 4.
 
 - **Phase 2:** the parser, canonical formatter, type checker and permission checker work. `kavach check` checks a program against the `kavach.toml` next to it.
 - **Phase 3:** `kavach build` compiles a checked program to WebAssembly. `kavach run` runs it in Wasmtime, which enforces the manifest independently of the compiler. See [docs/runtime.md](docs/runtime.md) and [docs/measurements.md](docs/measurements.md).
-
 - **Phase 4:** `kavach-agent` runs an offline loop with a local Ollama model; see [docs/agent.md](docs/agent.md).
 
 Building the runtime library needs the `wasm32-unknown-unknown` Rust target (`rustup target add wasm32-unknown-unknown`).
