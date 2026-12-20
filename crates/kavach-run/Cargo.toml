@@ -1,0 +1,18 @@
+[package]
+name = "kavach-run"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kavach-perm.workspace = true
+wasmtime.workspace = true
+cap-std.workspace = true
+cap-fs-ext.workspace = true
+
+[dev-dependencies]
+wat.workspace = true
+kavach-syntax.workspace = true
+kavach-check.workspace = true
+kavach-codegen.workspace = true
