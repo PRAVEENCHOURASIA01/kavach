@@ -1,7 +1,14 @@
 mod common;
 
-use common::{check, render, summary};
-use kavach_syntax::Code;
+use common::{check, render};
+use kavach_syntax::{Code, Diagnostic};
+
+fn summary(diags: &[Diagnostic]) -> Vec<(Code, Vec<String>)> {
+    diags
+        .iter()
+        .map(|d| (d.code, d.missing_permissions.clone()))
+        .collect()
+}
 
 macro_rules! escape {
     ($name:ident, $perms:expr, $src:expr, [$(($code:ident, [$($m:expr),*])),+ $(,)?]) => {
