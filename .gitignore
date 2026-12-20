@@ -1,0 +1,11 @@
+target/
+.venv/
+venv/
+runs/
+fuzz/corpus/
+fuzz/artifacts/
+*.wasm
+!tests/fixtures/**/*.wasm
+.DS_Store
+__pycache__/
+*.log
