@@ -108,6 +108,10 @@ fn rt_module() -> &'static Module {
     RT.get_or_init(|| Module::new(engine(), RT_WASM).expect("the Kavach runtime library is valid"))
 }
 
+pub fn rt_module_ready() {
+    rt_module();
+}
+
 pub fn granted_kinds(manifest: &Manifest) -> Vec<Kind> {
     let mut kinds: Vec<Kind> = manifest.grants.iter().map(|g| g.kind).collect();
     kinds.sort();
