@@ -37,43 +37,43 @@ pub fn explain(code: &str) -> Option<&'static str> {
             "E0208 type.annotation_needed\n\nThe type of a new variable cannot be worked out from its value alone, for example `[]`, `None` or `map.empty()`. Add a type: `let xs: List<Int> = [];`."
         }
         "E0301" => {
-            "E0301 perm.undeclared_operation\n\nThe function performs an operation whose permission kind is not in its `needs` clause. Add the permission, for example `needs fs.read(\"./data\")`. (Checked from Phase 2.)"
+            "E0301 perm.undeclared_operation\n\nThe function performs an operation whose permission kind is not in its `needs` clause at all. Add an entry that covers the resource, for example `needs fs.read(\"./data\")` for `fs.read_text(\"./data/a.txt\")`. For a path, URL or name computed at run time, declare a prefix that covers every value it can take; the runtime checks the actual value."
         }
         "E0302" => {
-            "E0302 perm.call_exceeds_caller\n\nThe called function needs a permission that the caller does not declare. A caller must declare everything its callees need. (Checked from Phase 2.)"
+            "E0302 perm.call_exceeds_caller\n\nThe called function needs a permission that the caller does not declare. A caller must declare everything its callees need, so authority is visible at every level. Add the listed permissions to the caller, or stop calling the function. `call_chain` shows caller and callee."
         }
         "E0303" => {
-            "E0303 perm.fn_value_exceeds_type\n\nA function used as a value needs more permissions than the function type it is stored in allows. (Checked from Phase 2.)"
+            "E0303 perm.fn_value_exceeds_type\n\nA function is used as a value of a function type whose `needs` clause allows less than the function needs. Function types carry permissions so that passing a function around cannot hide what it does. Either pass a function that needs less, or declare a type alias whose `needs` covers it, for example `type Fetch = fn(Str) -> Str needs net.connect(\"localhost:8080\");`. Function types must match exactly inside List, Option, Map and struct fields."
         }
         "E0304" => {
-            "E0304 perm.fn_type_exceeds_caller\n\nCalling a function value requires the caller to declare every permission in its function type. (Checked from Phase 2.)"
+            "E0304 perm.fn_type_exceeds_caller\n\nCalling a function value runs whatever its type allows, so the caller must declare every permission in that function type. Add them to the caller, or give the value a function type that needs less."
         }
         "E0305" => {
-            "E0305 perm.literal_outside_grant\n\nA literal path, URL or environment variable name is not covered by the function's declared permissions. Paths match whole segments: ./data does not cover ./database. Hosts and ports match exactly. (Checked from Phase 2.)"
+            "E0305 perm.literal_outside_grant\n\nA literal path, URL or environment variable name is not covered by the function's declared permissions. Paths are normalised first (`./data/../x` is `./x`) and match whole segments: ./data covers ./data/a.txt but not ./database. Hosts and ports match exactly; the default port is 80. Environment names match exactly."
         }
         "E0306" => {
-            "E0306 perm.path_escapes_root\n\nA path climbs above the project root. (Checked from Phase 2.)"
+            "E0306 perm.path_escapes_root\n\nA path climbs above the project root, for example `../other` or `./data/../../x`. Kavach permissions can only name paths inside the project (starting with `./`) or absolute paths (starting with `/`)."
         }
         "E0307" => {
-            "E0307 manifest.main_exceeds\n\n`main` needs permissions that kavach.toml does not grant. Only a human edits kavach.toml. (Checked from Phase 2.)"
+            "E0307 manifest.main_exceeds\n\n`main` needs permissions that kavach.toml does not grant. kavach.toml is the list a human reviewer approved; programs never change it. Narrow the needs clause of `main` (and so of everything it calls) to what kavach.toml grants. The diagnostic shows the lines a reviewer would have to add."
         }
         "E0308" => {
-            "E0308 manifest.function_exceeds\n\nA function, even one that is never called, needs permissions that kavach.toml does not grant. (Checked from Phase 2.)"
+            "E0308 manifest.function_exceeds\n\nA function or function type, even one that is never used, needs permissions that kavach.toml does not grant. Every permission request in the source must fit the manifest, so the reviewer sees all of them. Narrow its needs clause or delete it."
         }
         "E0309" => {
-            "E0309 perm.non_canonical_literal\n\nA permission literal is malformed or not in canonical form. (Checked from Phase 2.)"
+            "E0309 perm.non_canonical_literal\n\nA permission literal is malformed or not in canonical form. Paths start with `./` or `/`, have no trailing `/`, no `//`, no `.` or `..` segments, and no backslash or control characters. Hosts are lowercase `host:port`. Environment names use A-Z, 0-9 and _. The diagnostic suggests the canonical form."
         }
         "E0310" => {
-            "E0310 perm.unknown_kind\n\nThe permission kind does not exist. The kinds are fs.read, fs.write, net.connect, env.read, clock, random, stdout and stdin. (Checked from Phase 2.)"
+            "E0310 perm.unknown_kind\n\nThe permission kind does not exist. The kinds are fs.read, fs.write, net.connect, env.read, clock, random, stdout and stdin. There is no permission for deleting outside fs.write, spawning processes or listening on sockets."
         }
         "E0311" => {
             "E0311 perm.non_literal_argument\n\nPermission arguments must be string literals, for example fs.read(\"./data\"). Paths computed at run time are checked by the runtime against the literal prefixes."
         }
         "E0312" => {
-            "E0312 perm.invalid_url\n\nA literal URL is malformed or uses a forbidden feature such as `user@` or a scheme other than http. (Checked from Phase 2.)"
+            "E0312 perm.invalid_url\n\nA literal URL is malformed or uses a forbidden feature. URLs are `http://host[:port][/path][?query]` with a lowercase scheme. Not allowed: `user@`, `#fragment`, https (not yet supported), IPv6, percent-encoding in the host, trailing dots, numeric hosts other than dotted IPv4, and backslashes, spaces, control or non-ASCII characters anywhere."
         }
         "E0401" => {
-            "E0401 manifest.invalid\n\nkavach.toml is missing, malformed or has unknown keys. (Checked from Phase 2.)"
+            "E0401 manifest.invalid\n\nkavach.toml is missing, is not valid TOML, or has an unknown section or key, or a value of the wrong type. It needs `[package]` with `name = \"...\"`; `[permissions]` may contain fs_read, fs_write, net_connect, env_read (lists of strings) and clock, random, stdout, stdin (true or false)."
         }
         _ => return None,
     })
