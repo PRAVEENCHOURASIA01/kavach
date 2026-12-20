@@ -6,6 +6,7 @@ members = [
     "crates/kavach-check",
     "crates/kavach-codegen",
     "crates/kavach-run",
+    "crates/kavach-interp",
     "crates/kavach-cli",
 ]
 exclude = ["fuzz"]

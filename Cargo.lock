@@ -628,6 +628,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kavach-interp"
+version = "0.0.1"
+dependencies = [
+ "kavach-check",
+ "kavach-codegen",
+ "kavach-perm",
+ "kavach-run",
+ "kavach-syntax",
+]
+
+[[package]]
 name = "kavach-perm"
 version = "0.0.1"
 dependencies = [
