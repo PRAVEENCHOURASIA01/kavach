@@ -1,9 +1,10 @@
-use kavach_check::check_source;
+use kavach_check::{check_with_manifest, parse_manifest};
 use kavach_syntax::format::{FormatError, format_source};
+use kavach_syntax::{Code, Diagnostic, Span};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage:
-  kavach check [--json] <file.kv>
+  kavach check [--json] <file.kv>   (reads kavach.toml from the same directory)
   kavach fmt [--check] <file.kv>...
   kavach build <file.kv>      (Phase 3)
   kavach run <file.kv>        (Phase 3)
@@ -28,27 +29,57 @@ fn check(args: &[String]) -> ExitCode {
         Ok(s) => s,
         Err(code) => return code,
     };
-    let diags = check_source(&source);
+    let dir = std::path::Path::new(path)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let manifest_path = dir.join("kavach.toml");
+    let manifest_name = manifest_path.display().to_string();
+    let mut reports: Vec<(Diagnostic, String, String)> = Vec::new();
+    match std::fs::read_to_string(&manifest_path) {
+        Err(_) => reports.push((
+            Diagnostic::new(
+                Code::E0401,
+                Span::new(0, 0),
+                format!("{manifest_name} not found: every program needs a kavach.toml next to it"),
+            )
+            .with_suggestion("ask the reviewer for a kavach.toml that grants the permissions this program may use"),
+            path.to_string(),
+            source.clone(),
+        )),
+        Ok(text) => match parse_manifest(&text) {
+            Err(errs) => {
+                for d in errs {
+                    reports.push((d, manifest_name.clone(), text.clone()));
+                }
+            }
+            Ok(m) => {
+                for d in check_with_manifest(&source, &m) {
+                    reports.push((d, path.to_string(), source.clone()));
+                }
+            }
+        },
+    }
     if json {
-        for d in &diags {
-            println!("{}", d.to_json(path, &source));
+        for (d, file, text) in &reports {
+            println!("{}", d.to_json(file, text));
         }
     } else {
-        for d in &diags {
-            eprint!("{}", d.render(path, &source));
+        for (d, file, text) in &reports {
+            eprint!("{}", d.render(file, text));
             eprintln!();
         }
-        if diags.is_empty() {
+        if reports.is_empty() {
             eprintln!("{path}: ok");
         } else {
             eprintln!(
                 "{path}: {} error{}",
-                diags.len(),
-                if diags.len() == 1 { "" } else { "s" }
+                reports.len(),
+                if reports.len() == 1 { "" } else { "s" }
             );
         }
     }
-    if diags.is_empty() {
+    if reports.is_empty() {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)

@@ -29,12 +29,20 @@ jobs:
         run: cargo build --locked
       - name: Tests
         run: cargo test --locked
-      - name: Examples are canonical and type-check
+      - name: Examples are canonical; accept examples check, reject examples fail
         run: |
           kavach="$CARGO_TARGET_DIR/debug/kavach"
           for f in examples/*/*/main.kv; do
             "$kavach" fmt --check "$f"
+          done
+          for f in examples/accept/*/main.kv; do
             "$kavach" check "$f"
+          done
+          for f in examples/reject/*/main.kv; do
+            if "$kavach" check "$f" 2>/dev/null; then
+              echo "$f was accepted but must be rejected"
+              exit 1
+            fi
           done
       - name: Repository size
         run: ./scripts/disk-check.sh
