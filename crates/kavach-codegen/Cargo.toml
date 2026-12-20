@@ -1,0 +1,13 @@
+[package]
+name = "kavach-codegen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kavach-syntax.workspace = true
+kavach-check.workspace = true
+kavach-perm.workspace = true
+wasm-encoder.workspace = true
+wasmparser.workspace = true

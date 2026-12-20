@@ -4,6 +4,8 @@ members = [
     "crates/kavach-syntax",
     "crates/kavach-perm",
     "crates/kavach-check",
+    "crates/kavach-codegen",
+    "crates/kavach-run",
     "crates/kavach-cli",
 ]
 exclude = ["fuzz"]
@@ -18,6 +20,14 @@ repository = "https://github.com/PRAVEENCHOURASIA01/kavach"
 kavach-syntax = { path = "crates/kavach-syntax" }
 kavach-check = { path = "crates/kavach-check" }
 kavach-perm = { path = "crates/kavach-perm" }
+kavach-codegen = { path = "crates/kavach-codegen" }
+kavach-run = { path = "crates/kavach-run" }
+wasm-encoder = "0.264"
+wasmparser = "0.264"
+wat = "1.264"
+wasmtime = { version = "51.0.2", default-features = false, features = ["cranelift", "runtime", "std"] }
+cap-std = "4.0.3"
+cap-fs-ext = "4.0.3"
 toml = { version = "1", default-features = false, features = ["parse", "std"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 
