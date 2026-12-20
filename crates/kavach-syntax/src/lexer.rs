@@ -362,9 +362,9 @@ pub fn lex(source: &str) -> Lexed {
                         Some('u') => {
                             i += 1;
                             let rest = &source[i..];
-                            let parsed = if rest.starts_with('{') {
-                                rest[1..].find('}').and_then(|close| {
-                                    let hex = &rest[1..1 + close];
+                            let parsed = if let Some(body) = rest.strip_prefix('{') {
+                                body.find('}').and_then(|close| {
+                                    let hex = &body[..close];
                                     if hex.is_empty() || hex.len() > 6 {
                                         return None;
                                     }
