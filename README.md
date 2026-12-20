@@ -2,7 +2,12 @@
 
 A small programming language for AI-written code where every function declares its permissions in its type. Code that tries to do anything it did not declare does not compile. Programs compile to WebAssembly and run in Wasmtime with only the permissions a human approved.
 
-Status: Phase 2. The parser, canonical formatter, type checker and permission checker work. `kavach check` checks a program against the `kavach.toml` next to it. WebAssembly code generation and the runtime come in Phase 3.
+Status: Phase 3.
+
+- **Phase 2:** the parser, canonical formatter, type checker and permission checker work. `kavach check` checks a program against the `kavach.toml` next to it.
+- **Phase 3:** `kavach build` compiles a checked program to WebAssembly. `kavach run` runs it in Wasmtime, which enforces the manifest independently of the compiler. See [docs/runtime.md](docs/runtime.md) and [docs/measurements.md](docs/measurements.md).
+
+Building the runtime library needs the `wasm32-unknown-unknown` Rust target (`rustup target add wasm32-unknown-unknown`).
 
 ```
 cargo build
@@ -10,6 +15,8 @@ target=~/.cache/kavach/target/debug
 $target/kavach check examples/accept/04-word-count/main.kv
 $target/kavach check --json some/program.kv
 $target/kavach fmt --check examples/accept/04-word-count/main.kv
+$target/kavach run examples/accept/04-word-count/main.kv
+$target/kavach build -o ~/.cache/kavach/build/wc.wasm examples/accept/04-word-count/main.kv
 $target/kavach explain E0102
 ```
 

@@ -348,6 +348,18 @@ The library deliberately leaves out: symlink creation, hard links, rename, chmod
 | 2 | Trap (section 8). |
 | 3 | The runtime refused to start: invalid manifest, invalid module, a missing granted directory, or an import that is not granted. |
 
+`kavach run` adds three codes of its own: 4 when the program does not pass `kavach check`, 64 for a usage error or an unreadable file, and 70 for an internal code-generation error, which is a compiler bug.
+
+**Library details:**
+
+- **`int.parse`** accepts an optional `+` or `-` followed by ASCII digits and nothing else, no surrounding spaces. It fails with `BadInput("invalid integer: <s>")`, including on overflow.
+- **`fs.exists` and `fs.is_dir`** return `Ok(false)` when the path does not exist. They still return `Denied` when the path is not permitted.
+- **`stdin.read_line`** returns the next line without its `\n`, or `None` at end of input. Invalid UTF-8 is replaced with U+FFFD, and so is invalid UTF-8 in `stdin.read_all`.
+- **`str.len` and `str.slice`** count Unicode scalar values, not bytes. `str.slice(s, from, to)` is `Some` exactly when `0 <= from <= to <= str.len(s)`.
+- **`str.upper` and `str.lower`** map each character independently with the Unicode default case mapping, so one character can become several (`ß` becomes `SS`). There is no context-sensitive rule such as final sigma.
+- **`str.split`** with an empty separator splits between every character and includes an empty string at both ends.
+- **`list.sort` and `map.keys`** order strings bytewise.
+
 ## 7. Runtime enforcement
 
 The runtime (`kavach-run`) executes a compiled `.wasm` module in Wasmtime. **It does not trust the module.** It enforces the manifest on every operation, as if the module had been written by hand by an attacker.
@@ -359,13 +371,15 @@ The runtime (`kavach-run`) executes a compiled `.wasm` module in Wasmtime. **It 
 - **Imports follow the manifest.** Host functions are linked only for the permission kinds that the manifest grants. A module that imports a host function for an ungranted kind fails to instantiate (exit 3).
 - **Unknown imports fail.** A module that imports anything else fails to instantiate (exit 3).
 
-### 7.2 Calling convention (sketch, fixed in Phase 3)
+### 7.2 Calling convention
 
 Every resource-checked host function receives the resource string (path, URL or env name) and a **candidate grant list**: the `needs` entries of the calling Kavach function for that kind, serialised by the compiler. The host treats both as untrusted input:
 
 1. Parse every candidate. Discard any candidate that is malformed or not covered by the manifest.
 2. Check the resource as described below against the remaining candidates.
 3. If no candidate covers the resource, return `Err(Denied(...))` to the guest. The operation is not performed.
+
+**Encoding.** The candidate list is a string literal with one needs entry per line, for example `./data\n./out`. For a literal resource the compiler passes the normalised form it checked. Every value crosses the boundary as one `i64`: integers directly, strings as pointers into the runtime library's memory. The full layout of values, the import list and the variant tags are in [runtime.md](runtime.md).
 
 As a result, a correct compiler gives per-function precision: a helper with `fs.read("./data")` cannot read `./secrets` even if the manifest grants it. A buggy compiler or a hand-crafted module can, at worst, use anything in the **manifest**, never more. See section 9.
 
@@ -436,7 +450,9 @@ The defaults are below, and the runtime can change them. Exceeding a limit traps
 A trap ends the program immediately with exit code 2 and a message on stderr. Traps cannot be caught; Kavach has no exceptions. The causes are:
 
 - integer overflow in `+ - *`, and `-` applied to `i64::MIN`;
-- division or remainder by zero, and `i64::MIN / -1`;
+- division or remainder by zero, and `i64::MIN / -1` (`i64::MIN % -1` is 0);
+- `random.int(lo, hi)` with `lo > hi`;
+- a host function given a malformed value, which only a hand-written module can do;
 - exhausting the stack, memory, time or output limits.
 
 There is no indexing syntax. `list.get` and `str.slice` return `Option`, so out-of-bounds access is not a trap. **Permission denials are not traps.** They return `Err(Denied(...))` so that programs fail safely and can report the denial.

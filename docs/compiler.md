@@ -9,6 +9,10 @@ This note explains how the front end is built. The Rust code has no comments by 
 | `kavach-syntax` | `span` (byte spans, line/column lookup), `diag` (diagnostic codes, human and JSON rendering), `lexer`, `ast`, `parser`, `doc` (pretty-printing algebra), `format` (canonical formatter) |
 | `kavach-perm` | permission kinds and coverage, path normalisation, the strict URL parser, and `kavach.toml` parsing. It has no compiler dependencies, so the Phase 3 runtime uses exactly the same rules. |
 | `kavach-check` | `types` (types and unification), `builtins` (standard-library signatures and permission kinds), `check` (name resolution and type checking), `exhaust` (match exhaustiveness), `explain` (`kavach explain` texts) |
+| `kavach-codegen` | lowering to WebAssembly (Phase 3, see [runtime.md](runtime.md)) |
+| `kavach-rt` | the in-sandbox runtime library, compiled to wasm32 by `kavach-run/build.rs` |
+| `kavach-run` | the enforcing Wasmtime host |
+| `kavach-interp` | the reference interpreter used by differential tests |
 | `kavach-cli` | the `kavach` binary |
 
 ## Lexer

@@ -1,4 +1,4 @@
-# Soundness notes (Phase 2)
+# Soundness notes (Phases 2 and 3)
 
 This note says exactly what the permission checker guarantees, the argument for it, every assumption that argument rests on, and what the runtime (Phase 3) must do for the guarantee to hold when a program runs. There is no machine-checked proof. Each assumption is backed by a test or listed as an open obligation.
 
@@ -151,3 +151,19 @@ The guarantees above hold for a running program only if code generation and the 
 | O5 | Host functions are linked only for kinds in `M`. Unknown imports fail instantiation. |
 | O6 | Function values compile to a representation that cannot be forged from data. For example, a table index checked against the function's type at `call_indirect`, so a value cannot be cast to a function with more needs. |
 | O7 | Malicious-module tests: a hand-written `.wasm` that lies about candidates, imports ungranted kinds, or calls host functions with crafted strings stays inside `M`. |
+
+### Status after Phase 3
+
+Every obligation is met and has a test.
+
+| # | How it is met | Test |
+|---|---|---|
+| O1 | `kavach_run::run` takes a `Manifest` produced by `Manifest::parse`; the CLI and tests parse `kavach.toml` with it. | `examples.rs` runs every example from its own `kavach.toml`. |
+| O2 | `net.rs` calls `parse_url` and builds the request line and `Host` header from the parsed fields only. | `malicious.rs::network_hosts_must_match_exactly` (userinfo, `https`, trailing dot, numeric IP). |
+| O3 | `literal_resource` in codegen emits the normalised literal; the runtime rejects any `..`. | `examples.rs` (literal paths with `./`) and `malicious.rs::path_tricks_are_denied`. |
+| O4 | `Host::candidates` parses each line with `Permission::new` and keeps only those covered by a grant. | `malicious.rs::lying_candidates_cannot_widen_beyond_manifest`, `ungranted_environment_variables_are_invisible`. A mutation check that removed the filter made a test fail. |
+| O5 | `check_imports` refuses unknown modules, unknown names and host functions of ungranted kinds before instantiation; the linker defines only granted kinds. | `import_of_ungranted_kind_is_refused`, `wasi_and_unknown_imports_are_refused`, `read_grant_does_not_imply_write`. A mutation check that disabled the import check made a test fail. |
+| O6 | Function values are funcref table indices called with `call_indirect`, which Wasmtime checks against the signature and table bounds. A forged index can reach only other Kavach functions of the same arity, and each of those still passes its own candidate list. The host never accepts a function value, so no call can raise the authority of a host call beyond `M`. | Covered by the argument; differential tests exercise function values. |
+| O7 | See [runtime.md](runtime.md), "Malicious modules". | `crates/kavach-run/tests/malicious.rs`, 17 tests. |
+
+**A note on O6 and per-function precision.** A hand-written module can call any of its own functions, so per-function precision holds only for modules produced by a correct compiler. The manifest bound `M` holds for every module. This is the split already stated in spec section 9.
