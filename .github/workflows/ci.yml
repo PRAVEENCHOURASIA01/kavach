@@ -1,0 +1,51 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_TARGET_DIR: ${{ github.workspace }}/../kavach-target
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Rust formatting
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Build
+        run: cargo build --locked
+      - name: Tests
+        run: cargo test --locked
+      - name: Examples are canonical and type-check
+        run: |
+          kavach="$CARGO_TARGET_DIR/debug/kavach"
+          for f in examples/*/*/main.kv; do
+            "$kavach" fmt --check "$f"
+            "$kavach" check "$f"
+          done
+      - name: Repository size
+        run: ./scripts/disk-check.sh
+
+  fuzz-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: Install cargo-fuzz
+        run: cargo install --locked cargo-fuzz
+      - name: Build and briefly run the parser fuzzer
+        working-directory: fuzz
+        run: cargo fuzz run parse -- -max_total_time=60 -max_len=4096
