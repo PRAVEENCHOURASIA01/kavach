@@ -1,0 +1,6 @@
+error[E0202]: `add` takes 2 arguments, found 1
+ --> e0202-wrong-arity.kv:6:13
+  |
+6 |     let x = add(1);
+  |             ^^^^^^
+

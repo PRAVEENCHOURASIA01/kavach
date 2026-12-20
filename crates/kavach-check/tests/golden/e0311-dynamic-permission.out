@@ -1,0 +1,7 @@
+error[E0311]: permission arguments must be string literals
+ --> e0311-dynamic-permission.kv:1:55
+  |
+1 | fn load(dir: Str) -> Result<Str, Error> needs fs.read(dir) {
+  |                                                       ^^^
+  = help: write the exact path, host or name in quotes, for example fs.read("./data")
+

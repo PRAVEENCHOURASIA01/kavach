@@ -1,0 +1,7 @@
+error[E0204]: this Result<Unit, Error> value is not used
+ --> e0204-unused-result.kv:2:5
+  |
+2 |     fs.write_text("./out/a.txt", "hello");
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: this Result may hold an error: handle it with `?` or `match`, or discard it on purpose with `let _ = ...;`
+

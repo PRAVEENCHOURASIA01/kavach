@@ -150,6 +150,15 @@ impl Parser {
     fn expect(&mut self, tok: &Tok) -> PResult<Span> {
         if self.at(tok) {
             Ok(self.bump().span)
+        } else if *tok == Tok::Semi && self.pos > 0 {
+            let end = self.prev_end() as usize;
+            let found = self.peek().describe();
+            self.error(
+                Code::E0101,
+                Span::new(end, end),
+                format!("expected `;` after this, found {found}"),
+            );
+            Err(())
         } else {
             self.unexpected(&format!("`{}`", tok.text()));
             Err(())
@@ -842,6 +851,29 @@ impl Parser {
                 None => first = Some(op),
                 Some(f) if !reported => {
                     if f != op {
+                        let logic = |o: BinOp| matches!(o, BinOp::And | BinOp::Or);
+                        let compare = |o: BinOp| {
+                            matches!(
+                                o,
+                                BinOp::Eq
+                                    | BinOp::Ne
+                                    | BinOp::Lt
+                                    | BinOp::Le
+                                    | BinOp::Gt
+                                    | BinOp::Ge
+                            )
+                        };
+                        let hint = if (logic(f) && compare(op)) || (compare(f) && logic(op)) {
+                            "Kavach has no operator precedence; wrap each comparison in parentheses, for example `(a < b) and (b < c)`".to_string()
+                        } else {
+                            format!(
+                                "Kavach has no operator precedence; write `(a {} b) {} c` or `a {} (b {} c)`",
+                                f.text(),
+                                op.text(),
+                                f.text(),
+                                op.text()
+                            )
+                        };
                         self.diags.push(
                             Diagnostic::new(
                                 Code::E0102,
@@ -852,13 +884,7 @@ impl Parser {
                                     op.text()
                                 ),
                             )
-                            .with_suggestion(format!(
-                                "Kavach has no operator precedence; write `(a {} b) {} c` or `a {} (b {} c)`",
-                                f.text(),
-                                op.text(),
-                                f.text(),
-                                op.text()
-                            )),
+                            .with_suggestion(hint),
                         );
                         reported = true;
                     } else if !op.is_associative() {

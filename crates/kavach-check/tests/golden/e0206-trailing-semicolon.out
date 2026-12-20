@@ -1,0 +1,7 @@
+error[E0206]: `double` must return Int but its last expression ends with `;`, so the body returns Unit
+ --> e0206-trailing-semicolon.kv:2:10
+  |
+2 |     n * 2;
+  |          ^
+  = help: remove the `;` so the expression becomes the function's value
+

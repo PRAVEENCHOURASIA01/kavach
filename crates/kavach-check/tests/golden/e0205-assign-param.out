@@ -1,0 +1,7 @@
+error[E0205]: `n` cannot be assigned to
+ --> e0205-assign-param.kv:2:5
+  |
+2 |     n = n + 1;
+  |     ^
+  = help: parameters cannot be reassigned; copy it into a `var` first
+

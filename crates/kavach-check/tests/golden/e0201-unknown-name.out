@@ -1,0 +1,7 @@
+error[E0201]: unknown name `cuont`
+ --> e0201-unknown-name.kv:3:31
+  |
+3 |     stdout.println(int.to_str(cuont));
+  |                               ^^^^^
+  = help: did you mean `count`?
+

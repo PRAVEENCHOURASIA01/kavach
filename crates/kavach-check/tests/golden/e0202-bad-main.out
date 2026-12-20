@@ -1,0 +1,7 @@
+error[E0202]: `main` must take no parameters and return Unit or Result<Unit, Error>
+ --> e0202-bad-main.kv:1:4
+  |
+1 | fn main(args: List<Str>) -> Int {
+  |    ^^^^
+  = help: write `fn main() -> Unit` or `fn main() -> Result<Unit, Error>`
+

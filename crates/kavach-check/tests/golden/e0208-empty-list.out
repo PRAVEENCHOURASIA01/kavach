@@ -1,0 +1,7 @@
+error[E0208]: the type of this value is not fully known (List<_>)
+ --> e0208-empty-list.kv:2:17
+  |
+2 |     let items = [];
+  |                 ^^
+  = help: add the full type, for example `let items: List<Int> = ...;`
+

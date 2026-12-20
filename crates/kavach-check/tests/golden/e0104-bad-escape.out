@@ -1,0 +1,6 @@
+error[E0104]: unknown escape `\p`: allowed escapes are \n \t \r \\ \" \u{HEX}
+ --> e0104-bad-escape.kv:2:16
+  |
+2 |     let s = "C:\path";
+  |                ^^
+

@@ -1,0 +1,7 @@
+error[E0202]: struct `Point` must be built with all of its fields, named and in order
+ --> e0202-struct-fields-out-of-order.kv:7:5
+  |
+7 |     Point(y: 0, x: 0)
+  |     ^^^^^^^^^^^^^^^^^
+  = help: write `Point(x: ..., y: ...)` with every field, in declaration order
+

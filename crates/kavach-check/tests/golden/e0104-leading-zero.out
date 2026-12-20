@@ -1,0 +1,7 @@
+error[E0104]: integer `0755` has a leading zero
+ --> e0104-leading-zero.kv:2:13
+  |
+2 |     let n = 0755;
+  |             ^^^^
+  = help: write `755`
+

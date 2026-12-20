@@ -1,0 +1,7 @@
+error[E0203]: this `match` on Int does not cover `_`
+ --> e0203-int-needs-wildcard.kv:2:5
+  |
+2 |     match n {
+  |     ^^^^^^^
+  = help: add the missing arms, or a final `_ => ...` arm
+

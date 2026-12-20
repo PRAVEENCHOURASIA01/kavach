@@ -1,0 +1,10 @@
+enum ParseError {
+    Empty,
+}
+
+fn first_number(s: Str) -> Result<Int, ParseError> {
+    let n = int.parse(s)?;
+    Ok(n)
+}
+
+fn main() -> Unit {}

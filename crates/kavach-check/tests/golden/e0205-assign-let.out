@@ -1,0 +1,7 @@
+error[E0205]: `total` cannot be assigned to
+ --> e0205-assign-let.kv:3:5
+  |
+3 |     total = total + 1;
+  |     ^^^^^
+  = help: declare it with `var` instead of `let` to reassign it
+

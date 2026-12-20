@@ -1,0 +1,4 @@
+fn main() -> Unit needs fs.read("./data"), stdout {
+    let text = fs.read_text("./data/a.txt")?;
+    stdout.println(text);
+}

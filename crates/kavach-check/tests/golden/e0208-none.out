@@ -1,0 +1,7 @@
+error[E0208]: the type of this value is not fully known (Option<_>)
+ --> e0208-none.kv:2:16
+  |
+2 |     var best = None;
+  |                ^^^^
+  = help: add the full type, for example `var best: Option<Int> = ...;`
+

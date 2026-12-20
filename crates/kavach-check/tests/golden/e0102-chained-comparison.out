@@ -1,0 +1,7 @@
+error[E0102]: `<` and `and` cannot be mixed without parentheses
+ --> e0102-chained-comparison.kv:2:11
+  |
+2 |     0 < x and x < 10
+  |           ^^^
+  = help: Kavach has no operator precedence; wrap each comparison in parentheses, for example `(a < b) and (b < c)`
+

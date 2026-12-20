@@ -1,0 +1,14 @@
+error[E0203]: this `match` on Result<Str, Error> does not cover `Err(IoError(_))`, `Err(NetError(_))`, `Err(BadInput(_))`
+ --> e0203-nested-error.kv:2:5
+  |
+2 |     match r {
+  |     ^^^^^^^
+  = help: add the missing arms, or a final `_ => ...` arm
+
+error[E0203]: this `match` on Pair does not cover `Both(_, _)`, `Single(None)`
+  --> e0203-nested-error.kv:17:5
+   |
+17 |     match p {
+   |     ^^^^^^^
+   = help: add the missing arms, or a final `_ => ...` arm
+

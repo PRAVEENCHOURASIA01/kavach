@@ -1,0 +1,7 @@
+error[E0202]: `==` compares Int, Bool or Str only, found List<Int>
+ --> e0202-compare-lists.kv:2:5
+  |
+2 |     a == b
+  |     ^^^^^^
+  = help: compare the parts you need, for example with `list.len`
+

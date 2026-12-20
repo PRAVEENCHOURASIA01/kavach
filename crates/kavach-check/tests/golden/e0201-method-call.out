@@ -1,0 +1,7 @@
+error[E0201]: Str has no method `len`: Kavach has no methods
+ --> e0201-method-call.kv:3:33
+  |
+3 |     stdout.println(int.to_str(s.len()));
+  |                                 ^^^
+  = help: call the module function instead: `str.len(s)`
+

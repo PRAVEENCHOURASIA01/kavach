@@ -1,0 +1,5 @@
+fn save() -> Result<Unit, Error> needs fs.write("./out") {
+    fs.write_text("./out/a.txt", "hello")?;
+}
+
+fn main() -> Unit {}

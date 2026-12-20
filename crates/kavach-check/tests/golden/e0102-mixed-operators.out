@@ -1,0 +1,7 @@
+error[E0102]: `*` and `+` cannot be mixed without parentheses
+ --> e0102-mixed-operators.kv:2:11
+  |
+2 |     w * h + 1
+  |           ^
+  = help: Kavach has no operator precedence; write `(a * b) + c` or `a * (b + c)`
+

@@ -1,0 +1,189 @@
+use kavach_check::check_source;
+use kavach_syntax::Code;
+
+fn codes(src: &str) -> Vec<Code> {
+    check_source(src).iter().map(|d| d.code).collect()
+}
+
+fn ok(src: &str) {
+    let d = check_source(src);
+    assert!(d.is_empty(), "unexpected diagnostics: {d:#?}");
+}
+
+fn with_main(items: &str) -> String {
+    format!("{items}\n\nfn main() -> Unit {{}}\n")
+}
+
+#[test]
+fn return_in_both_branches_diverges() {
+    ok(&with_main(
+        "fn pick(x: Int) -> Int {\n    if x > 0 {\n        return 1;\n    } else {\n        return 2;\n    }\n}",
+    ));
+}
+
+#[test]
+fn question_mark_on_option_in_option_function() {
+    ok(&with_main(
+        "fn second(xs: List<Int>) -> Option<Int> {\n    let x = list.get(xs, 1)?;\n    Some(x + 1)\n}",
+    ));
+    assert_eq!(
+        codes(&with_main(
+            "fn second(xs: List<Int>) -> Result<Int, Error> {\n    let x = list.get(xs, 1)?;\n    Ok(x)\n}"
+        )),
+        vec![Code::E0202]
+    );
+}
+
+#[test]
+fn function_values_must_match_alias_signature() {
+    let base = "type Op = fn(Int) -> Int;\n\nfn twice(f: Op, x: Int) -> Int {\n    f(f(x))\n}\n\nfn inc(x: Int) -> Int {\n    x + 1\n}\n\nfn name(x: Int) -> Str {\n    int.to_str(x)\n}";
+    ok(&format!(
+        "{base}\n\nfn main() -> Unit {{\n    let _ = twice(inc, 1);\n}}\n"
+    ));
+    assert_eq!(
+        codes(&format!(
+            "{base}\n\nfn main() -> Unit {{\n    let _ = twice(name, 1);\n}}\n"
+        )),
+        vec![Code::E0202]
+    );
+}
+
+#[test]
+fn constants_are_values() {
+    ok("const limit: Int = 10;\n\nfn main() -> Unit {\n    let x = limit + 1;\n}\n");
+    assert_eq!(
+        codes("const limit: Int = \"ten\";\n\nfn main() -> Unit {}\n"),
+        vec![Code::E0202]
+    );
+    assert_eq!(
+        codes("const limit: Int = 10;\n\nfn main() -> Unit {\n    limit = 3;\n}\n"),
+        vec![Code::E0205]
+    );
+}
+
+#[test]
+fn scopes_end_at_block_end() {
+    assert_eq!(
+        codes(
+            "fn main() -> Unit {\n    if true {\n        let inner = 1;\n    }\n    let x = inner;\n}\n"
+        ),
+        vec![Code::E0201]
+    );
+    ok(
+        "fn main() -> Unit {\n    let x = 1;\n    let x = int.to_str(x);\n    let y = x ++ \"!\";\n}\n",
+    );
+}
+
+#[test]
+fn loops_and_break() {
+    ok(
+        "fn main() -> Unit {\n    var i = 0;\n    while true {\n        i = i + 1;\n        if i > 3 {\n            break;\n        }\n    }\n}\n",
+    );
+    assert_eq!(
+        codes("fn main() -> Unit {\n    break;\n}\n"),
+        vec![Code::E0202]
+    );
+    ok(
+        "fn main() -> Unit {\n    var total = 0;\n    for i in list.range(0, 10) {\n        total = total + i;\n    }\n}\n",
+    );
+}
+
+#[test]
+fn builtin_constraints() {
+    assert_eq!(
+        codes("fn main() -> Unit {\n    let xs = list.sort([true, false]);\n}\n"),
+        vec![Code::E0202]
+    );
+    assert_eq!(
+        codes("fn main() -> Unit {\n    let m: Map<Bool, Int> = map.empty();\n}\n"),
+        vec![Code::E0202]
+    );
+    ok(
+        "fn main() -> Unit {\n    let m: Map<Str, List<Int>> = map.empty();\n    let m2 = map.set(m, \"a\", [1, 2]);\n    let keys = list.sort(map.keys(m2));\n}\n",
+    );
+}
+
+#[test]
+fn structs_fields_and_recursion() {
+    let decl = "struct Node {\n    value: Int,\n    next: Option<Node>,\n}";
+    ok(&with_main(&format!(
+        "{decl}\n\nfn total(n: Node) -> Int {{\n    match n.next {{\n        Some(rest) => n.value + total(rest),\n        None => n.value,\n    }}\n}}"
+    )));
+    assert_eq!(
+        codes(&with_main(&format!(
+            "{decl}\n\nfn bad(n: Node) -> Int {{\n    n.valu\n}}"
+        ))),
+        vec![Code::E0201]
+    );
+}
+
+#[test]
+fn http_response_fields() {
+    ok(
+        "fn main() -> Result<Unit, Error> needs net.connect(\"localhost:8080\"), stdout {\n    let r = net.http_get(\"http://localhost:8080/\")?;\n    stdout.println(int.to_str(r.status) ++ r.body);\n    Ok(())\n}\n",
+    );
+}
+
+#[test]
+fn match_arms_must_agree() {
+    assert_eq!(
+        codes(&with_main(
+            "fn f(x: Bool) -> Int {\n    match x {\n        true => 1,\n        false => \"no\",\n    }\n}"
+        )),
+        vec![Code::E0202]
+    );
+}
+
+#[test]
+fn unreachable_wildcard_after_complete_match_is_fine() {
+    ok(&with_main(
+        "fn f(x: Bool) -> Int {\n    match x {\n        true => 1,\n        false => 0,\n    }\n}",
+    ));
+    ok(&with_main(
+        "fn f(x: Option<Option<Int>>) -> Int {\n    match x {\n        Some(Some(n)) => n,\n        Some(None) => 0,\n        None => -1,\n    }\n}",
+    ));
+}
+
+#[test]
+fn variant_arity_and_ownership() {
+    let decl = "enum Shape {\n    Circle(Int),\n    Dot,\n}";
+    assert_eq!(
+        codes(&with_main(&format!(
+            "{decl}\n\nfn f() -> Shape {{\n    Circle(1, 2)\n}}"
+        ))),
+        vec![Code::E0202]
+    );
+    assert_eq!(
+        codes(&with_main(&format!(
+            "{decl}\n\nfn f() -> Shape {{\n    Dot()\n}}"
+        ))),
+        vec![Code::E0202]
+    );
+    assert_eq!(
+        codes(&with_main(&format!(
+            "{decl}\n\nfn f(s: Option<Int>) -> Int {{\n    match s {{\n        Dot => 0,\n        _ => 1,\n    }}\n}}"
+        ))),
+        vec![Code::E0202]
+    );
+}
+
+#[test]
+fn equality_requires_same_type() {
+    assert_eq!(
+        codes("fn main() -> Unit {\n    let b = 1 == \"1\";\n}\n"),
+        vec![Code::E0202]
+    );
+}
+
+#[test]
+fn json_output_shape() {
+    let src = "fn main() -> Unit {\n    let x = [];\n}\n";
+    let d = check_source(src);
+    let json = d[0].to_json("main.kv", src);
+    assert!(
+        json.starts_with("{\"code\":\"E0208\",\"kind\":\"type.annotation_needed\""),
+        "{json}"
+    );
+    assert!(json.contains("\"span\":{\"file\":\"main.kv\",\"line\":2,\"column\":13,\"end_line\":2,\"end_column\":15}"), "{json}");
+    assert!(json.contains("\"missing_permissions\":[]"), "{json}");
+}

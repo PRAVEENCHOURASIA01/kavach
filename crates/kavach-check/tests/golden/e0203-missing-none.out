@@ -1,0 +1,7 @@
+error[E0203]: this `match` on Option<Int> does not cover `None`
+ --> e0203-missing-none.kv:2:5
+  |
+2 |     match x {
+  |     ^^^^^^^
+  = help: add the missing arms, or a final `_ => ...` arm
+

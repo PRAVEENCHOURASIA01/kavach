@@ -1,0 +1,7 @@
+error[E0201]: the program has no `main` function
+ --> e0201-no-main.kv:1:1
+  |
+1 | fn helper() -> Int {
+  | ^
+  = help: add `fn main() -> Unit { ... }`
+

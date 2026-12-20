@@ -470,6 +470,23 @@ pub fn lex(source: &str) -> Lexed {
             });
             continue;
         }
+        let substitute = match two {
+            Some((b'&', b'&')) => Some((Tok::And, 2, "`&&` is written `and` in Kavach")),
+            Some((b'|', b'|')) => Some((Tok::Or, 2, "`||` is written `or` in Kavach")),
+            _ if c == b'!' => Some((Tok::Not, 1, "`!` is written `not` in Kavach")),
+            _ => None,
+        };
+        if let Some((tok, len, message)) = substitute {
+            i += len;
+            let span = Span::new(start, i);
+            let word = tok.text();
+            diagnostics.push(
+                Diagnostic::new(Code::E0101, span, message)
+                    .with_suggestion(format!("use `{word}`")),
+            );
+            tokens.push(Token { tok, span });
+            continue;
+        }
         let ch = source[i..].chars().next().unwrap_or('\0');
         i += ch.len_utf8().max(1);
         let hint = match ch {

@@ -1,0 +1,14 @@
+enum Shape {
+    Circle(Int),
+    Square(Int),
+    Triangle(Int, Int),
+}
+
+fn area(s: Shape) -> Int {
+    match s {
+        Circle(r) => 3 * (r * r),
+        Square(a) => a * a,
+    }
+}
+
+fn main() -> Unit {}

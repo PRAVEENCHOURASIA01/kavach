@@ -1,0 +1,6 @@
+error[E0207]: `str` is the name of a built-in module
+ --> e0207-builtin-module-name.kv:2:9
+  |
+2 |     let str = "text";
+  |         ^^^
+

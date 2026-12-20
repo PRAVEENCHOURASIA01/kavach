@@ -1,0 +1,7 @@
+error[E0201]: unknown type `Vec`
+ --> e0201-unknown-type.kv:1:15
+  |
+1 | fn names() -> Vec<String> {
+  |               ^^^
+  = help: did you mean `List`?
+

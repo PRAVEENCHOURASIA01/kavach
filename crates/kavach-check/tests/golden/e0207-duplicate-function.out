@@ -1,0 +1,6 @@
+error[E0207]: `helper` is defined more than once
+ --> e0207-duplicate-function.kv:5:4
+  |
+5 | fn helper() -> Int {
+  |    ^^^^^^
+

@@ -1,0 +1,7 @@
+error[E0207]: variant `Red` clashes with another variant or struct of the same name
+ --> e0207-variant-clash.kv:7:5
+  |
+7 |     Red,
+  |     ^^^
+  = help: variant names are global across all enums; pick a different name
+

@@ -1,0 +1,7 @@
+error[E0101]: expected a type, found identifier `str`
+ --> e0101-lowercase-type.kv:1:13
+  |
+1 | fn shout(s: str) -> Str {
+  |             ^^^
+  = help: use `Str`
+

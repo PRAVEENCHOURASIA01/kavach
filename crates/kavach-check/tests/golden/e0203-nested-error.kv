@@ -1,0 +1,20 @@
+fn describe(r: Result<Str, Error>) -> Str {
+    match r {
+        Ok(s) => s,
+        Err(NotFound(p)) => "missing " ++ p,
+        Err(Denied(p)) => "denied " ++ p,
+    }
+}
+
+fn main() -> Unit {}
+
+enum Pair {
+    Both(Int, Int),
+    Single(Option<Int>),
+}
+
+fn sum(p: Pair) -> Int {
+    match p {
+        Single(Some(n)) => n,
+    }
+}

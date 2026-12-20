@@ -1,0 +1,7 @@
+error[E0202]: `+` works on Int only
+ --> e0202-plus-on-strings.kv:2:20
+  |
+2 |     stdout.println("a" + "b");
+  |                    ^^^^^^^^^
+  = help: join strings with `++`
+

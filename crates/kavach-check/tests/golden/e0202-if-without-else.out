@@ -1,0 +1,7 @@
+error[E0202]: an `if` without `else` must be Unit, but this branch is Int
+ --> e0202-if-without-else.kv:2:13
+  |
+2 |     let s = if x > 0 {
+  |             ^^^^^^^^^^
+  = help: add an `else` branch
+

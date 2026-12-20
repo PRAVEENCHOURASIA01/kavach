@@ -1,0 +1,7 @@
+error[E0202]: argument 1 of `stdout.println`: expected Str, found Int
+ --> e0202-int-to-str.kv:3:20
+  |
+3 |     stdout.println(n);
+  |                    ^
+  = help: convert with `int.to_str(...)`
+

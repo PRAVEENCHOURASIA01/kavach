@@ -1,0 +1,7 @@
+error[E0101]: expected `->` and a return type, found `{`
+ --> e0101-missing-return-type.kv:1:21
+  |
+1 | fn greet(name: Str) {
+  |                     ^
+  = help: every function declares its return type; write `-> Unit` if it returns nothing
+

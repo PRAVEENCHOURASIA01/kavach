@@ -1,0 +1,5 @@
+fn load(dir: Str) -> Result<Str, Error> needs fs.read(dir) {
+    fs.read_text(dir)
+}
+
+fn main() -> Unit {}

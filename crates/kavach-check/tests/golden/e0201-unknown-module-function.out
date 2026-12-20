@@ -1,0 +1,7 @@
+error[E0201]: module `str` has no function `length`
+ --> e0201-unknown-module-function.kv:2:35
+  |
+2 |     stdout.println(int.to_str(str.length("abc")));
+  |                                   ^^^^^^
+  = help: `str` provides: len, concat, contains, starts_with, ends_with, split, lines, words, trim, upper, lower, join, slice
+

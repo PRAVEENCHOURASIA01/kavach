@@ -122,17 +122,17 @@ impl Diagnostic {
         let index = LineIndex::new(source);
         let start = index.line_col(self.span.start as usize);
         let end = index.line_col(self.span.end as usize);
+        let text = index.line_text(start.line);
+        let gutter = start.line.to_string().len();
+        let pad = " ".repeat(gutter);
         let mut out = format!(
-            "error[{}]: {}\n  --> {}:{}:{}\n",
+            "error[{}]: {}\n{pad}--> {}:{}:{}\n",
             self.code.as_str(),
             self.message,
             file,
             start.line,
             start.column
         );
-        let text = index.line_text(start.line);
-        let gutter = start.line.to_string().len();
-        let pad = " ".repeat(gutter);
         let width = if end.line == start.line {
             end.column.saturating_sub(start.column).max(1)
         } else {

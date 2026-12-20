@@ -1,0 +1,7 @@
+error[E0101]: `&&` is written `and` in Kavach
+ --> e0101-symbol-operators.kv:2:7
+  |
+2 |     a && b
+  |       ^^
+  = help: use `and`
+

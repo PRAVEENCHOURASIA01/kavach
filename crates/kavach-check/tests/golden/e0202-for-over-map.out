@@ -1,0 +1,7 @@
+error[E0202]: `for` loops iterate over a List, found Map<Str, Int>
+ --> e0202-for-over-map.kv:3:14
+  |
+3 |     for k in m {
+  |              ^
+  = help: iterate over `map.keys(m)` instead
+

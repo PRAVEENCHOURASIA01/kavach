@@ -1,0 +1,7 @@
+error[E0202]: `?` here would return an error of type Error, but the function's error type is ParseError
+ --> e0202-try-error-type.kv:6:13
+  |
+6 |     let n = int.parse(s)?;
+  |             ^^^^^^^^^^^^^
+  = help: handle the error with `match` and convert it
+

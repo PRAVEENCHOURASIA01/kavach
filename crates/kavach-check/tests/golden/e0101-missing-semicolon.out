@@ -1,0 +1,6 @@
+error[E0101]: expected `;` after this, found identifier `stdout`
+ --> e0101-missing-semicolon.kv:2:14
+  |
+2 |     let x = 1
+  |              ^
+

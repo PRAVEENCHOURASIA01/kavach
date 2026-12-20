@@ -1,0 +1,7 @@
+error[E0103]: `lineCount` is not a valid name: value and function names are lower_snake_case
+ --> e0103-camel-case-variable.kv:2:9
+  |
+2 |     let lineCount = 3;
+  |         ^^^^^^^^^
+  = help: rename it to `line_count`
+
