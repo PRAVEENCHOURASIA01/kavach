@@ -161,12 +161,13 @@ A literal that is not in canonical form is an error (E0309). The diagnostic sugg
 
 - **Path `P`:**
   - Either relative to the project root, written `.` or `./seg/seg...`, or absolute, written `/` or `/seg/seg...`.
-  - A segment is non-empty, is not `.` or `..`, and contains no `/`, NUL or `\`.
+  - A segment is non-empty, is not `.` or `..`, and contains no `/`, `\` or control character (including NUL).
   - No trailing `/` and no `//`.
-  - A path whose lexical normal form climbs above the project root (for example `../x`) is an error (E0306).
+  - A path whose lexical normal form climbs above the project root (for example `../x`) is an error (E0306). For absolute paths, climbing above `/` (for example `/../etc`) is also E0306, although POSIX would stay at `/`.
 - **Host and port:**
   - `host:port`, where `host` is either a lowercase DNS name or a dotted IPv4 address.
-  - A DNS name is labels of `[a-z0-9-]`, 1–63 characters each, not starting or ending with `-`, joined by `.`, with no trailing dot.
+  - A DNS name is labels of `[a-z0-9-]`, 1–63 characters each, not starting or ending with `-`, joined by `.`, with no trailing dot, at most 253 characters, and **its last label starts with a letter**.
+  - A dotted IPv4 address is exactly four decimal numbers from 0 to 255 without leading zeros. Integer, hex and short forms (`2130706433`, `0x7f.0.0.1`, `127.1`) are neither IPv4 addresses nor DNS names under these rules, so they are rejected. Some resolvers would read them as addresses that the reviewer did not see.
   - `port` is `1`–`65535` with no leading zeros.
   - There are no wildcards, no IPv6 and no internationalised names in the MVP.
 - **Env name:** `[A-Z_][A-Z0-9_]*`.
@@ -231,7 +232,13 @@ Details of the rules:
   - **fs operations:** the **lexical normal form** of `s`. The literal must start with `./` or `/` or be `.`. Repeated `/` and `.` segments are removed and `..` segments are resolved lexically. A result that climbs above the root is an error (E0306).
   - **net operations:** `s` is parsed as an `http://` URL (section 7.4). An invalid URL is an error (E0312). The resource is the URL's `host:port`.
   - **env operations:** `s` itself.
-- **"String literal" means exactly that.** No constant folding is done. `"./data/" ++ name` is dynamic and goes through P-OpDyn.
+- **"String literal" means exactly that.** No constant folding is done. `"./data/" ++ name` is dynamic and goes through P-OpDyn. So is a parenthesised literal such as `("./x")`.
+- **E0301 for a dynamic argument** lists the bare kind, for example `fs.read`, in `missing_permissions`, because no single resource can be named.
+- **Function types and `needs`.** Two function types unify only if their `needs` are equivalent: each covers the other.
+  - P-FnRef is the only place where a function may need less than its type. It applies when a named top-level function is used as a value and a function type is expected.
+  - "Expected" covers: call arguments, annotated `let` and `var`, struct fields, `return`, the function body's final value, and the branches of an `if` or `match`, block tails and parentheses in those positions.
+  - Everywhere else a function value keeps its own needs. In particular, `let m: Option<Logger> = Some(silent)` is rejected even when `silent` needs nothing; write `let f: Logger = silent;` first.
+  - This keeps generic types such as `List<T>` and `Option<T>` from widening authority. See [soundness-notes.md](soundness-notes.md).
 - **P-OpLit literals are still checked at run time.** A static path can still meet a symlink, and the runtime checks every operation regardless (section 7).
 - **Recursion.** Checking is modular: each function body is checked against its own declared `needs`, and calls are checked against the callee's declared `needs`. Nothing is inferred, so direct and mutual recursion need no special treatment.
 - **Function values** cannot widen authority. A function stored in or passed as type `F` was checked by P-FnRef to need no more than `needs(F)`, and every call through `F` is checked by P-CallVal.
@@ -256,21 +263,27 @@ stdout = true
 stdin = false
 ```
 
-- Every key in `[permissions]` is optional. The default is an empty list or `false`. Unknown keys are an error (E0401).
-- List entries use the same canonical forms as `needs` literals (section 5.2).
+- `[package]` with a non-empty `name` is required. `[permissions]` may be omitted, which grants nothing.
+- Every key in `[permissions]` is optional. The default is an empty list or `false`.
+- Unknown sections, unknown keys, wrong value types, invalid TOML, and a missing `kavach.toml` are all E0401.
+- Ordinary TOML spellings are accepted, for example `permissions = { stdout = true }`.
+- List entries use the same canonical forms as `needs` literals (section 5.2). A bad entry is reported with E0309 or E0306, pointing into `kavach.toml`.
 - The manifest is written and approved by a human. Tools, including `kavach-agent`, never write it.
-- When M-Main fails, the diagnostic lists every permission of `main` that the manifest does not cover, as a diff:
+- When M-Main fails, a single diagnostic points at the first uncovered entry of `main`'s needs clause. It lists every permission of `main` that the manifest does not cover, as a diff:
 
 ```
 error[E0307]: main needs permissions that kavach.toml does not grant
-  --> main.kv:2:1
-   |
- 2 | fn main() -> Result<Unit, Error> needs fs.write("."), stdout {
-   |
-   = kavach.toml grants:   fs.write("./out"), stdout
-   = main needs:           fs.write("."), stdout
-   = missing from kavach.toml:
-   +   fs_write = ["."]
+ --> main.kv:2:40
+  |
+2 | fn main() -> Result<Unit, Error> needs fs.write("."), stdout {
+  |                                        ^^^^^^^^^^^^^
+  = call chain: main
+  = missing: fs.write(".")
+  = kavach.toml grants:   fs.write("./out"), stdout
+  = main needs:           fs.write("."), stdout
+  = missing from kavach.toml:
+  = +   fs_write = ["."]
+  = help: narrow main's needs clause to what kavach.toml grants; only a human reviewer changes kavach.toml
 ```
 
 ## 6. Standard library
@@ -383,7 +396,13 @@ URL rules, applied by both the compiler (for literals) and the runtime (always):
 - `http://host[:port][/path][?query]`.
 - `host` follows section 5.2 and is lowercased before comparison.
 - The default port is 80.
-- **Rejected:** userinfo (`user@`), fragments, other schemes, empty hosts, percent-encoding in the host, and trailing dots.
+- The scheme is exactly `http://` in lowercase.
+- **Rejected:**
+  - userinfo (`user@`), fragments (`#`), other schemes (including `https://` in the MVP) and IPv6 literals;
+  - empty hosts, percent-encoding in the host, trailing dots, and empty or out-of-range ports;
+  - **anywhere in the URL:** a backslash, a space, a control character or a non-ASCII character. Some parsers treat `\` as `/`, and line breaks could inject headers.
+- A query without a path, `http://h?q`, gets the path `/`.
+- The compiler and the runtime both use the one implementation, `kavach_perm::parse_url`.
 
 For each request:
 
@@ -471,9 +490,10 @@ No operation outside `kavach.toml` takes place. Per-function precision is **not*
   "kind": "perm.call_exceeds_caller",
   "severity": "error",
   "span": { "file": "main.kv", "line": 7, "column": 11, "end_line": 7, "end_column": 20 },
-  "message": "main calls api_key, which needs env.read(\"API_KEY\"), but main does not declare it",
+  "message": "main calls api_key, which needs env.read(\"API_KEY\"), but the needs clause of main does not cover it",
   "missing_permissions": ["env.read(\"API_KEY\")"],
   "call_chain": ["main", "api_key"],
+  "notes": [],
   "suggestion": "add env.read(\"API_KEY\") to the needs clause of main, or remove the call"
 }
 ```

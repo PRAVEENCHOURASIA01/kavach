@@ -1,4 +1,4 @@
-# Compiler internals (Phase 1)
+# Compiler internals (Phases 1 and 2)
 
 This note explains how the front end is built. The Rust code has no comments by project rule, so design notes live here.
 
@@ -7,6 +7,7 @@ This note explains how the front end is built. The Rust code has no comments by 
 | Crate | Contents |
 |---|---|
 | `kavach-syntax` | `span` (byte spans, line/column lookup), `diag` (diagnostic codes, human and JSON rendering), `lexer`, `ast`, `parser`, `doc` (pretty-printing algebra), `format` (canonical formatter) |
+| `kavach-perm` | permission kinds and coverage, path normalisation, the strict URL parser, and `kavach.toml` parsing. It has no compiler dependencies, so the Phase 3 runtime uses exactly the same rules. |
 | `kavach-check` | `types` (types and unification), `builtins` (standard-library signatures and permission kinds), `check` (name resolution and type checking), `exhaust` (match exhaustiveness), `explain` (`kavach explain` texts) |
 | `kavach-cli` | the `kavach` binary |
 
@@ -47,7 +48,28 @@ This note explains how the front end is built. The Rust code has no comments by 
   - Types with an infinite set: `Int`, `Str`, structs, `List`, `Map` and functions. A match on these needs a wildcard.
 
   Missing cases are reported with nested witnesses, for example `Err(IoError(_))`.
-- **Function types carry `needs`**, but Phase 1 compares function types without them. Permission checking (E03xx) is Phase 2.
+- **Function types carry `needs`.** Two function types unify only if their needs are equivalent.
+
+## Permission checker
+
+Permission checking runs inside the type checker, which already knows every callee and every expected type. The rules are in spec section 5.4; the argument for why they are sound is in [soundness-notes.md](soundness-notes.md).
+
+| Rule | Where | Code |
+|---|---|---|
+| Needs entries are well formed | `declared_perms`, when items are collected | E0306, E0309, E0310 |
+| P-Op (literal and dynamic) | `check_operation`, from `builtin_call` | E0301, E0305, E0306, E0309, E0312 |
+| P-Call | `call`, when the callee is a top-level function | E0302 |
+| P-CallVal | `call_value`, for locals, fields and other values | E0304 |
+| P-FnRef | `expect` and `hinted_fn_ref` | E0303 |
+| M-Main and M-All | `check_manifest` | E0307, E0308 |
+
+- **Expected-type hints.** `expect` and the function body set `hint` to the expected type. `if` and `match` branches, block tails and parentheses pass it on; every other expression drops it. A named function in a hinted position may need less than the hinted function type, and gets exactly that type.
+- **Nested mismatches.** When two types differ only in the needs of a nested function type, for example `Option<fn() needs net>` against `Option<fn()>`, the mismatch is reported as E0303 with the missing permissions.
+- **Entry points.**
+  - `check_source` applies every rule except M-Main and M-All.
+  - `check_with_manifest` adds those two.
+  - `parse_manifest` turns manifest errors into diagnostics that point into `kavach.toml`.
+  - `kavach check` reads the `kavach.toml` next to the source file and fails with E0401 if there is none.
 
 ## Tests
 
@@ -56,11 +78,16 @@ This note explains how the front end is built. The Rust code has no comments by 
 | `crates/kavach-syntax/tests/syntax.rs` | lexer, parser and formatter unit tests |
 | `crates/kavach-syntax/tests/examples.rs` | all 30 examples parse cleanly and are already canonical |
 | `crates/kavach-syntax/tests/roundtrip.rs` | proptest: random ASTs are printed and parsed back to the same AST, and formatting is idempotent (512 cases per run) |
-| `crates/kavach-check/tests/golden.rs` | one or more programs per diagnostic code, with the exact human-readable output in `tests/golden/*.out` |
+| `crates/kavach-check/tests/golden.rs` | one or more programs per diagnostic code, with the exact human-readable output in `tests/golden/*.out`. A case may have a `name.toml` manifest next to it. |
 | `crates/kavach-check/tests/checker.rs` | type-system unit tests |
-| `crates/kavach-check/tests/examples.rs` | all 30 examples type-check (permission errors start in Phase 2) |
+| `crates/kavach-check/tests/examples.rs` | all 30 examples are checked against their own `kavach.toml`; the diagnostics must equal `expected.toml` exactly (code, kind, line, column, snippet, missing permissions, call chain) |
+| `crates/kavach-check/tests/escapes.rs` | 84 programs that try to gain authority; each must be rejected with exactly the listed codes and missing permissions |
+| `crates/kavach-check/tests/acceptance.rs` | 31 programs that use permissions correctly; each must check with no diagnostics |
+| `crates/kavach-perm/tests/perm.rs` | coverage, normalisation, hosts, URLs and manifest unit tests |
+| `crates/kavach-perm/tests/props.rs` | properties checked against simple models: normalisation, escape detection, coverage as a partial order, URL round trips |
+| `fuzz/fuzz_targets/perm.rs` | the URL parser, path normalisation and manifest parser on arbitrary input |
 | `fuzz/fuzz_targets/parse.rs` | arbitrary input never crashes the lexer, parser, checker or renderer. On clean parses, the formatter output re-parses and is stable. |
 
 **Golden outputs.** Regenerate them with `BLESS=1 cargo test -p kavach-check --test golden`, then read every changed `.out` file before committing. A golden file records reviewed behaviour, not whatever the code currently prints.
 
-**Fuzzing.** Run `./scripts/fuzz.sh [seconds]`. The corpus, crash artifacts and build output are kept in `~/.cache/kavach/`.
+**Fuzzing.** Run `./scripts/fuzz.sh [seconds] [parse|perm]`. The corpus, crash artifacts and build output are kept in `~/.cache/kavach/`.
