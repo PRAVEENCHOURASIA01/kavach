@@ -43,7 +43,7 @@ fn_type      = "fn" "(" [ type { "," type } ] ")" "->" type [ needs ] ;
 
 fn_decl      = "fn" IDENT "(" [ param { "," param } [ "," ] ] ")" "->" type [ needs ] block ;
 param        = IDENT ":" type ;
-needs        = "needs" perm { "," perm } ;
+needs        = "needs" perm { "," perm } [ "," ] ;
 perm         = IDENT [ "." IDENT ] [ "(" STRING ")" ] ;
 
 type         = TYPE_IDENT [ "<" type { "," type } ">" ] ;
@@ -70,7 +70,7 @@ primary      = literal | IDENT | TYPE_IDENT
              | "(" expr ")" | list_lit | if_expr | match_expr | block ;
 list_lit     = "[" [ expr { "," expr } [ "," ] ] "]" ;
 if_expr      = "if" expr block [ "else" ( block | if_expr ) ] ;
-match_expr   = "match" expr "{" arm { "," arm } [ "," ] "}" ;
+match_expr   = "match" expr "{" { arm ( "," | (* nothing, after a block-bodied arm *) ) } "}" ;
 arm          = pattern "=>" expr ;
 pattern      = "_" | IDENT | literal | TYPE_IDENT [ "(" pattern { "," pattern } ")" ] ;
 literal      = INT | STRING | "true" | "false" | "(" ")" ;
@@ -83,6 +83,8 @@ Notes on the grammar:
 - **Struct construction** uses named arguments in a call: `Point(x: 1, y: 2)`. Arguments must appear in declaration order and all fields must be given. Named arguments are allowed only for struct construction. There is no `{ ... }` struct literal, so there is no ambiguity with blocks after `if` and `while`.
 - **Function types** appear only in `type` declarations. A parameter of function type uses the alias name. This avoids the comma ambiguity between a `needs` list and a parameter list.
 - **Permission arguments** must be string literals. Anything else is an error (E0311).
+- **Match arm commas.** Arms are separated by commas. After an arm whose body is a block, `if` or `match`, the comma may be omitted. The formatter always writes it.
+- **Generic closing before `=`.** In a type position, `>=` is read as `>` followed by `=`, so `var m: Map<Str, List<Int>>= map.empty();` parses.
 - **Tail expressions.** An `if`, `match` or block written as the last element of a block, with no `;`, is that block's value. Anywhere else, it is a statement and must have type `Unit` or `Never`.
 
 ## 4. Types
