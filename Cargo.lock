@@ -101,6 +101,7 @@ dependencies = [
 name = "kavach-perm"
 version = "0.0.1"
 dependencies = [
+ "proptest",
  "toml",
 ]
 

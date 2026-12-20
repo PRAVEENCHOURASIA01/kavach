@@ -187,3 +187,37 @@ fn json_output_shape() {
     assert!(json.contains("\"span\":{\"file\":\"main.kv\",\"line\":2,\"column\":13,\"end_line\":2,\"end_column\":15}"), "{json}");
     assert!(json.contains("\"missing_permissions\":[]"), "{json}");
 }
+
+#[test]
+fn every_effectful_builtin_carries_its_permission() {
+    use kavach_check::builtins::{MODULES, lookup, module_functions};
+    use kavach_check::types::Subst;
+    use kavach_perm::Kind;
+    let mut subst = Subst::default();
+    let mut effects = 0;
+    for module in MODULES {
+        for name in module_functions(module) {
+            let sig = lookup(module, name, &mut subst)
+                .unwrap_or_else(|| panic!("{module}.{name} is listed but has no signature"));
+            let want = match *module {
+                "fs" if ["read_text", "exists", "is_dir", "list_dir"].contains(name) => {
+                    Some(Kind::FsRead)
+                }
+                "fs" => Some(Kind::FsWrite),
+                "net" => Some(Kind::NetConnect),
+                "env" => Some(Kind::EnvRead),
+                "clock" => Some(Kind::Clock),
+                "random" => Some(Kind::Random),
+                "stdout" => Some(Kind::Stdout),
+                "stdin" => Some(Kind::Stdin),
+                _ => None,
+            };
+            assert_eq!(sig.permission, want, "{module}.{name}");
+            if let Some(k) = want {
+                effects += 1;
+                assert_eq!(sig.checked_arg.is_some(), k.takes_arg(), "{module}.{name}");
+            }
+        }
+    }
+    assert_eq!(effects, 18);
+}
