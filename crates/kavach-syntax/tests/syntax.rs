@@ -195,3 +195,13 @@ fn formatter_re_escapes_strings() {
     let out = fmt(&wrap("    let s = \"tab\\there \\u{41} \\u{7}\";"));
     assert!(out.contains("\"tab\\there A \\u{7}\""), "{out}");
 }
+
+#[test]
+fn comment_only_files_are_stable() {
+    for src in ["///-", "\n\n///-", "\n\n// a\n\n\n// b\n\n", "// a\n"] {
+        let once = fmt(src);
+        assert!(!once.starts_with('\n'), "{once:?}");
+        assert_eq!(fmt(&once), once, "input {src:?}");
+    }
+    assert_eq!(fmt("\n\n// a\n\n\n// b\n"), "// a\n\n// b\n");
+}

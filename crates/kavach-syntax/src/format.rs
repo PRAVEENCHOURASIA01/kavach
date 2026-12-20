@@ -157,8 +157,12 @@ impl<'a> Formatter<'a> {
         }
         let mut tail = Vec::new();
         self.remaining_before(u32::MAX, &mut tail);
-        if program.items.is_empty() && !tail.is_empty() {
-            tail.remove(0);
+        if program.items.is_empty() {
+            let leading = tail
+                .iter()
+                .take_while(|d| matches!(d, Doc::HardLine))
+                .count();
+            tail.drain(..leading);
         }
         out.extend(tail);
         concat(out)
