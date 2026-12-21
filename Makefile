@@ -13,4 +13,5 @@ ci:
 	cargo build --locked
 	cargo test --locked
 	./scripts/check-examples.sh
+	@if command -v shellcheck > /dev/null; then shellcheck install.sh scripts/*.sh; else echo "shellcheck is not installed here; CI runs it"; fi
 	./scripts/disk-check.sh

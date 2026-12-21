@@ -2,7 +2,7 @@
 set -uo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$repo"
+cd "$repo" || exit 1
 model="${MODEL:-ollama:qwen2.5-coder:7b}"
 attempts="${ATTEMPTS:-5}"
 seed="${SEED:-0}"
