@@ -57,7 +57,8 @@ fn the_readme_tour_checks_under_its_stated_grant() {
     let readme = include_str!("../../../README.md");
     let blocks = code_blocks(readme);
     assert_eq!(blocks.len(), 1);
-    let manifest = "[package]\nname = \"tour\"\n\n[permissions]\nfs_read = [\"./data\"]\nstdout = true\n";
+    let manifest =
+        "[package]\nname = \"tour\"\n\n[permissions]\nfs_read = [\"./data\"]\nstdout = true\n";
     let reports = kavach_check::check_file("main.kv", &blocks[0], "kavach.toml", Some(manifest));
     let rendered: Vec<String> = reports.iter().map(|r| r.render()).collect();
     assert!(reports.is_empty(), "{}", rendered.join("\n"));
