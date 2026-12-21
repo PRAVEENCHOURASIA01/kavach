@@ -7,6 +7,78 @@ use toml::de::{DeTable, DeValue};
 pub struct Manifest {
     pub name: String,
     pub grants: Vec<Permission>,
+    pub dependencies: Vec<Dependency>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dependency {
+    pub name: String,
+    pub path: String,
+    pub span: Range<usize>,
+}
+
+pub const RESERVED_NAMES: &[&str] = &[
+    "fs", "net", "env", "clock", "random", "stdout", "stdin", "str", "list", "map", "int",
+];
+
+fn dependencies(
+    value: &Spanned<DeValue<'_>>,
+    deps: &mut Vec<Dependency>,
+    errors: &mut Vec<ManifestError>,
+) {
+    let DeValue::Table(t) = value.get_ref() else {
+        errors.push(invalid(value.span(), "[dependencies] must be a table"));
+        return;
+    };
+    for (k, v) in t {
+        let name = k.get_ref().to_string();
+        let good_name = name.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+            && !RESERVED_NAMES.contains(&name.as_str());
+        if !good_name {
+            errors.push(invalid(
+                k.span(),
+                format!("dependency name `{name}` must be lower_snake_case and not a library module name"),
+            ));
+            continue;
+        }
+        let path = match v.get_ref() {
+            DeValue::Table(inner) => {
+                let mut path = None;
+                for (ik, iv) in inner {
+                    match (ik.get_ref().as_ref(), iv.get_ref()) {
+                        ("path", DeValue::String(s)) => path = Some(s.to_string()),
+                        (other, _) => errors.push(invalid(
+                            ik.span(),
+                            format!("unknown key `{other}` in dependency `{name}`; only `path` is allowed"),
+                        )),
+                    }
+                }
+                path
+            }
+            _ => None,
+        };
+        match path {
+            Some(p) if crate::normalize_path(&p).is_ok_and(|n| n == p && n.starts_with("./")) => {
+                deps.push(Dependency {
+                    name,
+                    path: p,
+                    span: v.span(),
+                })
+            }
+            _ => errors.push(ManifestError {
+                suggestion: Some(format!("write `{name} = {{ path = \"./deps/{name}\" }}`")),
+                ..invalid(
+                    v.span(),
+                    format!(
+                        "dependency `{name}` needs a canonical relative `path` inside the project"
+                    ),
+                )
+            }),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +135,7 @@ impl Manifest {
         let mut name = None;
         let mut grants = Vec::new();
         let mut saw_package = false;
+        let mut dependencies_list = Vec::new();
         for (key, value) in root.get_ref() {
             match key.get_ref().as_ref() {
                 "package" => {
@@ -70,8 +143,11 @@ impl Manifest {
                     name = package(value, &mut errors);
                 }
                 "permissions" => permissions(value, &mut grants, &mut errors),
+                "dependencies" => dependencies(value, &mut dependencies_list, &mut errors),
                 other => errors.push(ManifestError {
-                    suggestion: Some("kavach.toml has only [package] and [permissions]".into()),
+                    suggestion: Some(
+                        "kavach.toml has only [package], [permissions] and [dependencies]".into(),
+                    ),
                     ..invalid(key.span(), format!("unknown section `{other}`"))
                 }),
             }
@@ -89,6 +165,7 @@ impl Manifest {
         Ok(Manifest {
             name: name.unwrap_or_default(),
             grants,
+            dependencies: dependencies_list,
         })
     }
 
@@ -124,7 +201,9 @@ fn package(value: &Spanned<DeValue<'_>>, errors: &mut Vec<ManifestError>) -> Opt
             )),
             (other, _) => errors.push(invalid(
                 k.span(),
-                format!("unknown key `{other}` in [package]; only `name` is allowed"),
+                format!(
+                    "unknown key `{other}` in [package]; only `name` is allowed"
+                ),
             )),
         }
     }

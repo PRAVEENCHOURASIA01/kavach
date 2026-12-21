@@ -73,6 +73,14 @@ pub fn check_program(program: &Program) -> CheckResult {
 }
 
 pub fn check_program_with(program: &Program, manifest: Option<&Manifest>) -> CheckResult {
+    check_inner(program, manifest, false)
+}
+
+pub fn check_library(program: &Program, manifest: &Manifest) -> CheckResult {
+    check_inner(program, Some(manifest), true)
+}
+
+fn check_inner(program: &Program, manifest: Option<&Manifest>, library: bool) -> CheckResult {
     let mut c = Checker {
         env: Env::default(),
         diags: Vec::new(),
@@ -96,7 +104,9 @@ pub fn check_program_with(program: &Program, manifest: Option<&Manifest>) -> Che
         }
         c.flush_types();
     }
-    c.check_main(program);
+    if !library {
+        c.check_main(program);
+    }
     if let Some(m) = manifest {
         c.check_manifest(program, m);
     }

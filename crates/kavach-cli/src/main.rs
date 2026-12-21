@@ -1,3 +1,4 @@
+use kavach_check::project::{LOCK_FILE, check_project, parse_lock, read_package, render_lock};
 use kavach_check::{check_file, parse_manifest};
 use kavach_syntax::format::{FormatError, format_source};
 use std::process::ExitCode;
@@ -8,6 +9,7 @@ const USAGE: &str = "usage:
   kavach build <file.kv> [-o <out.wasm>]
   kavach run [--seed <n>] <file.kv>
   kavach explain <code>
+  kavach lock [--check] [dir]          (hash dependencies into kavach.lock)
 
 exit codes of `kavach run`: 0 ok, 1 main returned Err, 2 trap, 3 runtime refused to start,
 4 the program does not check, 64 usage error
@@ -39,7 +41,19 @@ fn check(args: &[String]) -> ExitCode {
     let manifest_path = dir.join("kavach.toml");
     let manifest_name = manifest_path.display().to_string();
     let manifest_text = std::fs::read_to_string(&manifest_path).ok();
-    let reports = check_file(path, &source, &manifest_name, manifest_text.as_deref());
+    let has_deps = manifest_text
+        .as_deref()
+        .and_then(|t| parse_manifest(t).ok())
+        .is_some_and(|m| !m.dependencies.is_empty());
+    let reports = if has_deps {
+        let text = manifest_text.clone().unwrap_or_default();
+        match check_project(dir, path, &source, &manifest_name, &text) {
+            Ok(_) => Vec::new(),
+            Err(r) => r,
+        }
+    } else {
+        check_file(path, &source, &manifest_name, manifest_text.as_deref())
+    };
     if json {
         for r in &reports {
             println!("{}", r.to_json());
@@ -94,29 +108,21 @@ fn compile(path: &str) -> Result<Compiled, ExitCode> {
         }
         ExitCode::from(4)
     })?;
-    let parsed = kavach_syntax::parse(&source);
-    let mut diags = parsed.diagnostics.clone();
-    let checked = if diags.is_empty() {
-        let c = kavach_check::check_program_with(&parsed.program, Some(&manifest));
-        diags = c.diagnostics.clone();
-        Some(c)
-    } else {
-        None
-    };
-    if !diags.is_empty() {
-        for d in &diags {
-            eprint!("{}", d.render(path, &source));
-            eprintln!();
-        }
-        eprintln!(
-            "{path}: {} error{}; run `kavach check {path}`",
-            diags.len(),
-            if diags.len() == 1 { "" } else { "s" }
-        );
-        return Err(ExitCode::from(4));
-    }
-    let checked = checked.expect("checked");
-    let wasm = kavach_codegen::compile(&parsed.program, &checked).map_err(|e| {
+    let project =
+        check_project(&root, path, &source, &manifest_name, &text).map_err(|reports| {
+            for r in &reports {
+                eprint!("{}", r.render());
+                eprintln!();
+            }
+            eprintln!(
+                "{path}: {} error{}; run `kavach check {path}`",
+                reports.len(),
+                if reports.len() == 1 { "" } else { "s" }
+            );
+            ExitCode::from(4)
+        })?;
+    let (program, checked) = (project.program, project.checked);
+    let wasm = kavach_codegen::compile(&program, &checked).map_err(|e| {
         eprintln!("kavach: {e}");
         ExitCode::from(70)
     })?;
@@ -283,9 +289,86 @@ fn main() -> ExitCode {
         "explain" => explain(rest),
         "build" => build(rest),
         "run" => run(rest),
+        "lock" => lock(rest),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
         }
     }
+}
+
+fn lock(args: &[String]) -> ExitCode {
+    let verify = args.iter().any(|a| a == "--check");
+    let dirs: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
+    if dirs.len() > 1 {
+        eprintln!("{USAGE}");
+        return ExitCode::from(64);
+    }
+    let dir = std::path::Path::new(dirs.first().map(|s| s.as_str()).unwrap_or("."));
+    let manifest_name = dir.join("kavach.toml").display().to_string();
+    let text = match read(&manifest_name) {
+        Ok(t) => t,
+        Err(code) => return code,
+    };
+    let manifest = match parse_manifest(&text) {
+        Ok(m) => m,
+        Err(errs) => {
+            for d in &errs {
+                eprint!("{}", d.render(&manifest_name, &text));
+                eprintln!();
+            }
+            return ExitCode::from(1);
+        }
+    };
+    let mut packages = Vec::new();
+    for dep in &manifest.dependencies {
+        match read_package(dir, &dep.name, &dep.path) {
+            Ok(p) => packages.push(p),
+            Err(e) => {
+                eprintln!("kavach: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+    let lock_path = dir.join(LOCK_FILE);
+    let rendered = render_lock(&packages);
+    if verify {
+        let current = std::fs::read_to_string(&lock_path).unwrap_or_default();
+        let ok = parse_lock(&current).is_ok() && current == rendered;
+        eprintln!(
+            "{}: {}",
+            lock_path.display(),
+            if ok {
+                "up to date"
+            } else {
+                "out of date; run `kavach lock`"
+            }
+        );
+        return if ok {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        };
+    }
+    for p in &packages {
+        let pm = parse_manifest(&p.manifest_text).map(|m| {
+            m.grants
+                .iter()
+                .map(|g| g.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        });
+        eprintln!(
+            "locked {} ({}) sha256 {}\n  package permissions: {}",
+            p.name,
+            p.path,
+            p.hash,
+            pm.unwrap_or_else(|_| "invalid manifest".into())
+        );
+    }
+    if let Err(e) = std::fs::write(&lock_path, rendered) {
+        eprintln!("kavach: cannot write {}: {e}", lock_path.display());
+        return ExitCode::from(1);
+    }
+    ExitCode::SUCCESS
 }

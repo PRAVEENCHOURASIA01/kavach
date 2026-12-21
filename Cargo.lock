@@ -618,6 +618,7 @@ version = "0.0.1"
 dependencies = [
  "kavach-perm",
  "kavach-syntax",
+ "sha2",
  "toml",
 ]
 

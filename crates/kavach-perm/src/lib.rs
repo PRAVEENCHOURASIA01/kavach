@@ -3,7 +3,7 @@ mod manifest;
 mod net;
 mod path;
 
-pub use manifest::{Manifest, ManifestError};
+pub use manifest::{Dependency, Manifest, ManifestError, RESERVED_NAMES};
 pub use net::{Url, check_host, check_host_port, parse_url};
 pub use path::{check_canonical_path, normalize_path, path_covers};
 

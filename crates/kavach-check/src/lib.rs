@@ -2,12 +2,13 @@ pub mod builtins;
 pub mod check;
 pub mod exhaust;
 pub mod explain;
+pub mod project;
 pub mod types;
 
 use kavach_perm::{ErrorClass, Manifest};
 use kavach_syntax::{Code, Diagnostic, Span, parse};
 
-pub use check::{CheckResult, Env, FnSig, check_program, check_program_with};
+pub use check::{CheckResult, Env, FnSig, check_library, check_program, check_program_with};
 
 pub fn check_source(source: &str) -> Vec<Diagnostic> {
     check(source, None)
