@@ -286,6 +286,10 @@ error[E0307]: main needs permissions that kavach.toml does not grant
   = help: narrow main's needs clause to what kavach.toml grants; only a human reviewer changes kavach.toml
 ```
 
+### 5.6 Dependencies
+
+`[dependencies]` names local packages; each resolves only through `kavach.lock` (SHA-256 of the package's `kavach.toml` and `lib.kv`) and is checked against its own manifest as a permission ceiling. Details: [packages.md](packages.md).
+
 ## 6. Standard library
 
 All functions are called as `module.name(args)`. Functions with no permission column are pure.

@@ -123,7 +123,7 @@ Host functions allocate their results by calling the runtime library's exported 
 | Suite | What it shows |
 |---|---|
 | `kavach-run/tests/examples.rs` | All 15 accepted examples run under the enforcing runtime and match their `expected.toml`: stdout, exit code, and files written. This includes a local HTTP server for the network example. |
-| `kavach-run/tests/malicious.rs` | 17 hand-written WAT modules that bypass the compiler entirely (below). |
+| `kavach-run/tests/malicious.rs` | 18 hand-written WAT modules that bypass the compiler entirely (below). |
 | `kavach-interp/tests/differential.rs` | Generated programs, plus five pure examples, run in the reference interpreter and as compiled WASM. Stdout and outcome must agree exactly, including the trap reason. |
 
 ### Malicious modules
