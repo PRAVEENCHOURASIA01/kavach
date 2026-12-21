@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage:
+  kavach-agent --version | --help
   kavach-agent solve --model ollama:<name> --task <task.md> --manifest <kavach.toml>
                      [--max-attempts N] [--seed N] [--runs-dir DIR] [--out FILE]
   kavach-agent reference [--model ollama:<name>]
@@ -20,6 +21,14 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("solve") => ExitCode::from(solve_cmd(&args[1..])),
         Some("reference") => ExitCode::from(reference_cmd(&args[1..])),
+        Some("-V" | "--version") => {
+            println!("kavach-agent {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        Some("-h" | "--help") => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(EXIT_USAGE)

@@ -367,3 +367,23 @@ fn the_agent_refuses_to_write_a_manifest() {
     assert!(ollama.requests().is_empty());
     assert!(p.manifest_unchanged());
 }
+
+#[test]
+fn version_and_help_exit_zero() {
+    let bin = env!("CARGO_BIN_EXE_kavach-agent");
+    let out = std::process::Command::new(bin)
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!("kavach-agent {}\n", env!("CARGO_PKG_VERSION"))
+    );
+    let out = std::process::Command::new(bin)
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8(out.stdout).unwrap().starts_with("usage:"));
+}

@@ -57,3 +57,23 @@ fn approving_needs_a_person_at_a_terminal() {
         "{code} {err}"
     );
 }
+
+#[test]
+fn version_and_help_exit_zero() {
+    let bin = env!("CARGO_BIN_EXE_kavach");
+    let out = std::process::Command::new(bin)
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!("kavach {}\n", env!("CARGO_PKG_VERSION"))
+    );
+    let out = std::process::Command::new(bin)
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8(out.stdout).unwrap().starts_with("usage:"));
+}

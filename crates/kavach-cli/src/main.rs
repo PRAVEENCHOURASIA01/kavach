@@ -7,6 +7,7 @@ use kavach_syntax::format::{FormatError, format_source};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage:
+  kavach --version | --help
   kavach check [--json] <file.kv>   (reads kavach.toml from the same directory)
   kavach fmt [--check] <file.kv>...
   kavach build <file.kv> [-o <out.wasm>]
@@ -289,6 +290,14 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     match cmd.as_str() {
+        "-V" | "--version" => {
+            println!("kavach {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        "-h" | "--help" => {
+            print!("{USAGE}");
+            ExitCode::SUCCESS
+        }
         "check" => check(rest),
         "fmt" => fmt(rest),
         "explain" => explain(rest),

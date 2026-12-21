@@ -441,3 +441,23 @@ fn program_files_must_stay_inside_the_project() {
     assert!(!err, "{out}");
     assert_eq!(stdout_of(&out), "HI\n");
 }
+
+#[test]
+fn version_and_help_exit_zero() {
+    let bin = env!("CARGO_BIN_EXE_kavach-mcp");
+    let out = std::process::Command::new(bin)
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!("kavach-mcp {}\n", env!("CARGO_PKG_VERSION"))
+    );
+    let out = std::process::Command::new(bin)
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8(out.stdout).unwrap().starts_with("usage:"));
+}

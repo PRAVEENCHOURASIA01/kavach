@@ -18,7 +18,7 @@ const MAX_REASON: usize = 500;
 const REFERENCE: &str = include_str!("../../../docs/llm-reference.md");
 const STARTER: &str = "[package]\nname = \"workspace\"\n\n[permissions]\nstdout = true\n";
 
-const USAGE: &str = "usage: kavach-mcp [--root <dir>]
+const USAGE: &str = "usage: kavach-mcp [--root <dir>] | --version | --help
 
 A Model Context Protocol server over stdio. It lets an AI assistant check and run
 Kavach programs with only the permissions you approved.
@@ -637,6 +637,10 @@ fn main() {
             },
             "-h" | "--help" => {
                 print!("{USAGE}");
+                return;
+            }
+            "-V" | "--version" => {
+                println!("kavach-mcp {}", env!("CARGO_PKG_VERSION"));
                 return;
             }
             other => {
