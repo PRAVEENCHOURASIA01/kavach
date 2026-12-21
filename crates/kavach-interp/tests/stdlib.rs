@@ -104,6 +104,18 @@ fn sv(r: Result<Str, Error>) -> Str {
     }
 }
 
+fn dt(r: Result<Date, Error>) -> Str {
+    match r {
+        Ok(d) => date.to_str(d),
+        Err(BadInput(m)) => m,
+        Err(_) => "other error",
+    }
+}
+
+fn date_info(d: Date) -> Str {
+    str.join([date.to_str(d), int.to_str(date.year(d)), int.to_str(date.month(d)), int.to_str(date.day(d)), int.to_str(date.weekday(d)), int.to_str(date.to_ms(d))], " ")
+}
+
 fn walk(j: Json) -> Str {
     let k = json.kind(j);
     var out: List<Str> = [k];
@@ -1009,4 +1021,299 @@ fn random_json_reads_the_same_both_ways() {
         good > 100 && bad > 50,
         "{good} documents read, {bad} rejected"
     );
+}
+
+#[test]
+fn dates_parse_print_and_take_apart() {
+    let bad = |t: &str| format!("invalid date: {t} (expected YYYY-MM-DD)\n");
+    let want = format!(
+        "2024-02-29\n{}{}{}0001-01-01\n9999-12-31\n{}{}{}{}invalid date: year 2024, month 2, day 30\ninvalid date: year 1900, month 2, day 29\n2000-02-29\ninvalid date: year -5, month 1, day 1\n",
+        bad("2023-02-29"),
+        bad("2024-13-01"),
+        bad("0000-01-01"),
+        bad("2024-1-01"),
+        bad(" 2024-01-01"),
+        bad("2024-01-01T00:00:00Z"),
+        bad("15/03/2024"),
+    );
+    expect(
+        &lines(&[
+            r#"dt(date.parse("2024-02-29"))"#,
+            r#"dt(date.parse("2023-02-29"))"#,
+            r#"dt(date.parse("2024-13-01"))"#,
+            r#"dt(date.parse("0000-01-01"))"#,
+            r#"dt(date.parse("0001-01-01"))"#,
+            r#"dt(date.parse("9999-12-31"))"#,
+            r#"dt(date.parse("2024-1-01"))"#,
+            r#"dt(date.parse(" 2024-01-01"))"#,
+            r#"dt(date.parse("2024-01-01T00:00:00Z"))"#,
+            r#"dt(date.parse("15/03/2024"))"#,
+            r#"dt(date.new(2024, 2, 30))"#,
+            r#"dt(date.new(1900, 2, 29))"#,
+            r#"dt(date.new(2000, 2, 29))"#,
+            r#"dt(date.new(-5, 1, 1))"#,
+        ]),
+        &want,
+    );
+    expect(
+        r#"    let epoch = date.parse("1970-01-01")?;
+    for t in ["1970-01-01", "2000-02-29", "2024-03-15", "0001-01-01", "9999-12-31", "1900-03-01", "2100-02-28"] {
+        let d = date.parse(t)?;
+        stdout.println(str.join([int.to_str(date.year(d)), int.to_str(date.month(d)), int.to_str(date.day(d)), int.to_str(date.weekday(d)), int.to_str(date.days_between(epoch, d))], " "));
+    }
+"#,
+        "1970 1 1 4 0\n2000 2 29 2 11016\n2024 3 15 5 19797\n1 1 1 1 -719162\n9999 12 31 5 2932896\n1900 3 1 4 -25508\n2100 2 28 7 47540\n",
+    );
+}
+
+#[test]
+fn dates_move_by_days_and_months() {
+    expect(
+        &lines(&[
+            r#"date.to_str(date.add_days(date.parse("2024-02-28")?, 1))"#,
+            r#"date.to_str(date.add_days(date.parse("2024-02-28")?, 2))"#,
+            r#"date.to_str(date.add_days(date.parse("1970-01-01")?, -1))"#,
+            r#"date.to_str(date.add_months(date.parse("2024-01-31")?, 1))"#,
+            r#"date.to_str(date.add_months(date.parse("2023-01-31")?, 1))"#,
+            r#"date.to_str(date.add_months(date.parse("2024-03-31")?, -1))"#,
+            r#"date.to_str(date.add_months(date.parse("2024-02-29")?, 12))"#,
+            r#"date.to_str(date.add_months(date.parse("2024-05-15")?, -17))"#,
+            r#"int.to_str(date.days_between(date.parse("2024-01-01")?, date.parse("2024-12-31")?))"#,
+            r#"int.to_str(date.days_between(date.parse("2025-01-01")?, date.parse("2024-01-01")?))"#,
+            r#"date.to_str(date.from_ms(-1))"#,
+            r#"date.to_str(date.from_ms(86399999))"#,
+            r#"date.to_str(date.from_ms(86400000))"#,
+            r#"int.to_str(date.to_ms(date.parse("2024-03-15")?))"#,
+        ]),
+        "2024-02-29\n2024-03-01\n1969-12-31\n2024-02-29\n2023-02-28\n2024-02-29\n2025-02-28\n2022-12-15\n365\n-366\n1969-12-31\n1970-01-01\n1970-01-02\n1710460800000\n",
+    );
+}
+
+#[test]
+fn dates_compare_sort_and_key_maps() {
+    expect(
+        r#"    let a = date.parse("2024-03-15")?;
+    let b = date.parse("2023-12-31")?;
+    stdout.println(if b < a { "earlier" } else { "later" });
+    stdout.println(if a == date.add_days(b, 75) { "same" } else { "differs" });
+    stdout.println(if a != b { "differ" } else { "same" });
+    var xs: List<Str> = [];
+    for d in list.sort([a, b, date.parse("2024-01-01")?]) {
+        xs = list.push(xs, date.to_str(d));
+    }
+    stdout.println(str.join(xs, " "));
+    var counts: Map<Date, Int> = map.empty();
+    counts = map.set(counts, a, 2);
+    counts = map.set(counts, b, 1);
+    counts = map.set(counts, date.add_days(b, 75), 5);
+    for k in map.keys(counts) {
+        let n = match map.get(counts, k) {
+            Some(x) => x,
+            None => 0,
+        };
+        stdout.println(date.to_str(k) ++ " " ++ int.to_str(n));
+    }
+"#,
+        "earlier\nsame\ndiffer\n2023-12-31 2024-01-01 2024-03-15\n2023-12-31 1\n2024-03-15 5\n",
+    );
+}
+
+#[test]
+fn datetimes_read_and_write_utc_milliseconds() {
+    let bad = |t: &str| {
+        format!(
+            "invalid date and time: {t} (expected YYYY-MM-DDTHH:MM:SS with Z or an offset such as +05:30)\n"
+        )
+    };
+    let rejected = [
+        "2024-03-15T10:30:00",
+        "2024-03-15T24:00:00Z",
+        "2024-03-15T10:60:00Z",
+        "2024-03-15T10:30:60Z",
+        "2024-03-15T10:30:00.1234567890Z",
+        "2024-03-15T10:30:00.Z",
+        "2024-03-15T10:30:00+5:30",
+        "2024-03-15T10:30:00+24:00",
+        "2024-03-15T10:30:00+05:60",
+        "2024-03-15T10:30:00+0530",
+        "2024-03-15T10:30:00Zx",
+        "2024-02-30T10:30:00Z",
+        "2024-03-15T10:30Z",
+        "2024-03-15_10:30:00Z",
+    ];
+    let mut exprs: Vec<String> = [
+        "2024-03-15T10:30:00Z",
+        "2024-03-15T10:30:00.1239+05:30",
+        "2024-03-15 10:30:00-08:00",
+        "1969-12-31t23:59:59.999z",
+        "0001-01-01T00:00:00Z",
+        "9999-12-31T23:59:59.999999999Z",
+        "2024-03-15T10:30:00.5-00:00",
+    ]
+    .iter()
+    .chain(rejected.iter())
+    .map(|t| format!("iv(date.parse_datetime(\"{t}\"))"))
+    .collect();
+    for ms in [
+        "0",
+        "-1",
+        "1710498600123",
+        "253402300799999",
+        "-62135596800000",
+    ] {
+        exprs.push(format!("date.format_datetime({ms})"));
+    }
+    let refs: Vec<&str> = exprs.iter().map(String::as_str).collect();
+    let mut want = String::from(
+        "1710498600000\n1710478800123\n1710527400000\n-1\n-62135596800000\n253402300799999\n1710498600500\n",
+    );
+    for t in rejected {
+        want.push_str(&bad(t));
+    }
+    want.push_str("1970-01-01T00:00:00.000Z\n1969-12-31T23:59:59.999Z\n2024-03-15T10:30:00.123Z\n9999-12-31T23:59:59.999Z\n0001-01-01T00:00:00.000Z\n");
+    expect(&lines(&refs), &want);
+}
+
+#[test]
+fn dates_outside_years_1_to_9999_trap() {
+    let trapped = "trap: date out of range: years run from 1 to 9999";
+    for e in [
+        r#"date.to_str(date.add_days(date.parse("9999-12-31")?, 1))"#,
+        r#"date.to_str(date.add_days(date.parse("0001-01-01")?, -1))"#,
+        r#"date.to_str(date.add_days(date.parse("2024-01-01")?, 9223372036854775807))"#,
+        r#"date.to_str(date.add_months(date.parse("0001-01-31")?, -1))"#,
+        r#"date.to_str(date.add_months(date.parse("9999-12-15")?, 1))"#,
+        r#"date.to_str(date.add_months(date.parse("2024-01-01")?, 9223372036854775807))"#,
+        r#"date.to_str(date.add_months(date.parse("2024-01-01")?, -9223372036854775807))"#,
+        r#"date.to_str(date.from_ms(9223372036854775807))"#,
+        r#"date.to_str(date.from_ms(-62135596800001))"#,
+        r#"date.format_datetime(253402300800000)"#,
+    ] {
+        expect(&lines(&[e]), trapped);
+    }
+}
+
+#[test]
+fn random_dates_agree() {
+    let mut r = Seq(0x6A09_E667_F3BC_C908);
+    for _ in 0..10 {
+        let mut body = String::new();
+        for _ in 0..30 {
+            let y = match r.below(4) {
+                0 => r.below(10_004) as i64 - 2,
+                _ => 1500 + r.below(1000) as i64,
+            };
+            let (m, d) = (r.below(16) as i64 - 1, r.below(35) as i64 - 1);
+            let days = r.below(400_000) as i64 - 200_000;
+            let months = r.below(6000) as i64 - 3000;
+            let ms = r.below(6 * 86_400_000) as i64 - 3 * 86_400_000;
+            let safe = (1500..2500).contains(&y);
+            let moves = if safe {
+                format!(
+                    "            stdout.println(date.to_str(date.add_days(d, {days})));
+            stdout.println(date.to_str(date.add_months(d, {months})));
+            stdout.println(int.to_str(date.days_between(date.add_days(d, {days}), d)));
+            stdout.println(date.format_datetime(date.to_ms(d) + {ms}));
+            stdout.println(iv(date.parse_datetime(date.format_datetime(date.to_ms(d) + {ms}))));
+            stdout.println(date.to_str(date.from_ms(date.to_ms(d) + {ms})));
+"
+                )
+            } else {
+                String::new()
+            };
+            body.push_str(&format!(
+                "    match date.new({y}, {m}, {d}) {{
+        Ok(d) => {{
+            stdout.println(date_info(d));
+            stdout.println(dt(date.parse(date.to_str(d))));
+{moves}        }}
+        Err(BadInput(e)) => stdout.println(e),
+        Err(_) => stdout.println(\"other error\"),
+    }}
+"
+            ));
+        }
+        let source = program(&body);
+        let (interp, compiled) = run_both(&source);
+        assert!(
+            !interp.contains("trap") && !interp.contains("other error"),
+            "{interp}"
+        );
+        assert_eq!(interp, compiled, "for:\n{source}");
+    }
+}
+
+#[test]
+fn random_datetime_text_reads_the_same_both_ways() {
+    let mut r = Seq(0xBB67_AE85_84CA_A73B);
+    let pick = |r: &mut Seq, xs: &[&'static str]| xs[r.below(xs.len() as u64) as usize];
+    let (mut good, mut bad) = (0, 0);
+    for _ in 0..8 {
+        let mut body = String::new();
+        for _ in 0..40 {
+            let mut text = format!(
+                "{:04}-{:02}-{:02}{}{:02}:{:02}:{:02}{}{}",
+                r.below(10_001),
+                r.below(14),
+                r.below(33),
+                pick(&mut r, &["T", "T", "t", " ", "_"]),
+                r.below(25),
+                r.below(61),
+                r.below(61),
+                pick(
+                    &mut r,
+                    &[
+                        "",
+                        "",
+                        ".5",
+                        ".123",
+                        ".123456789",
+                        ".1234567890",
+                        ".",
+                        ".0001"
+                    ]
+                ),
+                pick(
+                    &mut r,
+                    &[
+                        "Z", "Z", "z", "+05:30", "-08:00", "+24:00", "+5:30", "", "+00:60",
+                        "-00:00", "+01:00x"
+                    ]
+                ),
+            );
+            if r.below(4) == 0 {
+                let mut chars: Vec<char> = text.chars().collect();
+                let at = r.below(chars.len() as u64) as usize;
+                match r.below(3) {
+                    0 => {
+                        chars.remove(at);
+                    }
+                    1 => chars.insert(
+                        at,
+                        pick(&mut r, &["0", "9", ":", "-", "é", " "])
+                            .chars()
+                            .next()
+                            .unwrap(),
+                    ),
+                    _ => {
+                        chars[at] = pick(&mut r, &["1", "Z", "+", ".", "T"])
+                            .chars()
+                            .next()
+                            .unwrap()
+                    }
+                }
+                text = chars.into_iter().collect();
+            }
+            body.push_str(&format!(
+                "    stdout.println(iv(date.parse_datetime({})));\n",
+                kv_lit(&text)
+            ));
+        }
+        let source = program(&body);
+        let (interp, compiled) = run_both(&source);
+        assert_eq!(interp, compiled, "for:\n{source}");
+        bad += interp.matches("invalid date and time").count();
+        good += interp.lines().filter(|l| l.parse::<i64>().is_ok()).count();
+    }
+    assert!(good > 30 && bad > 30, "{good} read, {bad} rejected");
 }

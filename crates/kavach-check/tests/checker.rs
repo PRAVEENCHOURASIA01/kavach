@@ -331,3 +331,38 @@ fn json_mistakes_get_specific_hints() {
     ));
     assert!(msg.contains("found Json"), "{msg}");
 }
+
+#[test]
+fn dates_compare_sort_and_key_maps() {
+    ok(&with_main(
+        "fn latest(xs: List<Date>) -> Option<Date> {\n    list.get(list.reverse(list.sort(xs)), 0)\n}\n\nfn per_day(xs: List<Date>) -> Map<Date, Int> {\n    var m: Map<Date, Int> = map.empty();\n    for d in xs {\n        let n = match map.get(m, d) {\n            Some(c) => c,\n            None => 0,\n        };\n        m = map.set(m, d, n + 1);\n    }\n    m\n}\n\nfn overdue(due: Date, today: Date) -> Bool {\n    (due < today) and (due != today)\n}",
+    ));
+}
+
+#[test]
+fn date_mistakes_get_specific_hints() {
+    let (code, msg, hint) = first_diag(&with_main("fn next(d: Date) -> Date {\n    d + 1\n}"));
+    assert!(
+        code == Code::E0202 && msg.contains("`+` does not work on Date values"),
+        "{msg}"
+    );
+    assert!(
+        hint.contains("date.add_days(d, n)") && hint.contains("date.days_between(a, b)"),
+        "{hint}"
+    );
+    let (_, _, hint) = first_diag(&with_main("fn f() -> Str {\n    date.to_str(5)\n}"));
+    assert!(hint.contains("date.new(year, month, day)?"), "{hint}");
+    let (_, _, hint) = first_diag(&with_main(
+        "fn take(s: Str) -> Str {\n    s\n}\n\nfn g(d: Date) -> Str {\n    take(d)\n}",
+    ));
+    assert!(hint.contains("date.to_str(...)"), "{hint}");
+    let (_, _, hint) = first_diag(&with_main(
+        "fn n(x: Int) -> Int {\n    x\n}\n\nfn h(d: Date) -> Int {\n    n(d)\n}",
+    ));
+    assert!(hint.contains("a Date is not a number"), "{hint}");
+    let (_, msg, _) = first_diag(&with_main("fn k(m: Map<Dec, Int>) -> Int {\n    0\n}"));
+    assert!(
+        msg.contains("map keys must be Int, Str or Date, found Dec"),
+        "{msg}"
+    );
+}

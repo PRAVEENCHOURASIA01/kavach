@@ -59,11 +59,11 @@ fn main() -> Unit needs stdout {
 
 ## Types
 
-`Int` (64-bit, overflow traps), `Dec` (exact decimal such as `12.50`; use it for money and anything with a decimal point), `Json` (any JSON value, used only through the `json` functions), `Bool`, `Str`, `Unit` (value `()`), `List<T>`, `Map<K, V>` (K is `Int` or `Str`, keys sorted), `Option<T>` (`Some(x)`, `None`), `Result<T, E>` (`Ok(x)`, `Err(e)`), `HttpResponse` (fields `status: Int`, `body: Str`).
+`Int` (64-bit, overflow traps), `Dec` (exact decimal such as `12.50`; use it for money and anything with a decimal point), `Json` (any JSON value, used only through the `json` functions), `Date` (a calendar date such as 2024-03-15), `Bool`, `Str`, `Unit` (value `()`), `List<T>`, `Map<K, V>` (K is `Int`, `Str` or `Date`, keys sorted), `Option<T>` (`Some(x)`, `None`), `Result<T, E>` (`Ok(x)`, `Err(e)`), `HttpResponse` (fields `status: Int`, `body: Str`).
 
 The built-in `Error` is `NotFound(Str) | Denied(Str) | IoError(Str) | NetError(Str) | BadInput(Str)`.
 
-`==` and `!=` work on `Int`, `Bool`, `Str`, `Dec`. `<`, `<=`, `>`, `>=` only on `Int` and `Dec`. No implicit conversions: use `int.to_str(n)`, `int.parse(s)`, `dec.from_int(n)`, `dec.parse(s)` and `dec.to_str(d)`. A `Dec` keeps its places: `dec.to_str(1.50)` is `"1.50"`. There is no `/` on `Dec`: write `dec.div(a, b, places)`.
+`==` and `!=` work on `Int`, `Bool`, `Str`, `Dec`, `Date`. `<`, `<=`, `>`, `>=` only on `Int`, `Dec` and `Date`. No implicit conversions: use `int.to_str(n)`, `int.parse(s)`, `dec.from_int(n)`, `dec.parse(s)` and `dec.to_str(d)`. A `Dec` keeps its places: `dec.to_str(1.50)` is `"1.50"`. There is no `/` on `Dec`: write `dec.div(a, b, places)`.
 
 ## Errors and `?`
 
@@ -127,6 +127,8 @@ Pure (no permission):
 - `str.trim(s)`, `str.upper(s)`, `str.lower(s)`, `str.slice(s, from, to) -> Option<Str>`
 - `int.to_str(n) -> Str`, `int.parse(s) -> Result<Int, Error>`
 - `csv.parse(text) -> Result<List<List<Str>>, Error>`, `csv.records(text) -> Result<List<Map<Str, Str>>, Error>` (the header row gives the keys), `csv.parse_sep(text, ";")`, `csv.records_sep(text, "\t")`, `csv.to_str(rows) -> Str` (quotes fields as needed)
+- `date.parse("2024-03-15") -> Result<Date, Error>`, `date.to_str(d)`, `date.new(y, m, d) -> Result<Date, Error>`, `date.year(d)`, `date.month(d)`, `date.day(d)`, `date.weekday(d)` (1 = Monday), `date.add_days(d, n)`, `date.add_months(d, n)`, `date.days_between(a, b) -> Int`. No `+` or `-` on dates.
+- Timestamps are `Int` Unix milliseconds (UTC): `date.parse_datetime("2024-03-15T10:30:00Z") -> Result<Int, Error>` (needs `Z` or an offset like `+05:30`), `date.format_datetime(ms) -> Str`, `date.from_ms(ms) -> Date`, `date.to_ms(d) -> Int`
 - `json.parse(text) -> Result<Json, Error>`, `json.to_str(j) -> Str`, `json.pretty(j) -> Str`
 - Read JSON: `json.get(j, "key") -> Result<Json, Error>`, `json.at(j, i) -> Result<Json, Error>`, `json.has(j, "key") -> Bool`, `json.kind(j) -> Str` (`"null"`, `"boolean"`, `"number"`, `"string"`, `"array"`, `"object"`), `json.as_str(j) -> Result<Str, Error>`, `json.as_int(j)`, `json.as_dec(j)`, `json.as_bool(j)`, `json.as_list(j) -> Result<List<Json>, Error>`, `json.as_map(j) -> Result<Map<Str, Json>, Error>`
 - Build JSON: `json.null()`, `json.bool(b)`, `json.int(n)`, `json.dec(d)`, `json.string(s)`, `json.array(xs)` (`xs: List<Json>`), `json.object(m)` (`m: Map<Str, Json>`)
@@ -164,6 +166,11 @@ fn order_json(id: Int, total: Dec) -> Str {
     o = map.set(o, "id", json.int(id));
     o = map.set(o, "total", json.dec(total));
     json.to_str(json.object(o))
+}
+
+fn days_late(due: Str, paid_at: Str) -> Result<Int, Error> {
+    let paid = date.from_ms(date.parse_datetime(paid_at)?);
+    Ok(date.days_between(date.parse(due)?, paid))
 }
 
 fn total(text: Str) -> Result<Dec, Error> {

@@ -1,4 +1,4 @@
-error[E0202]: `==` compares Int, Bool, Str or Dec only, found List<Int>
+error[E0202]: `==` compares Int, Bool, Str, Dec or Date only, found List<Int>
  --> e0202-compare-lists.kv:2:5
   |
 2 |     a == b

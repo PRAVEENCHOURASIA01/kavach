@@ -1,4 +1,5 @@
 mod csv;
+mod date;
 mod dec;
 mod json;
 
@@ -700,6 +701,49 @@ impl<'a> Interp<'a> {
             ("csv", "records_sep") => {
                 records_value(csv::separator(&s(&a[1])).and_then(|c| csv::records(&s(&a[0]), c)))
             }
+            ("date", "parse") => match date::parse(&s(&a[0])) {
+                Some(d) => variant("Ok", vec![Value::Int(d)]),
+                None => {
+                    bad_input_value(format!("invalid date: {} (expected YYYY-MM-DD)", s(&a[0])))
+                }
+            },
+            ("date", "to_str") => str_v(&date::render(int(&a[0]))),
+            ("date", "new") => {
+                let (y, m, d) = (int(&a[0]), int(&a[1]), int(&a[2]));
+                match date::from_parts(y, m, d) {
+                    Some(n) => variant("Ok", vec![Value::Int(n)]),
+                    None => bad_input_value(format!("invalid date: year {y}, month {m}, day {d}")),
+                }
+            }
+            ("date", "year") => Value::Int(date::parts(int(&a[0])).0),
+            ("date", "month") => Value::Int(date::parts(int(&a[0])).1),
+            ("date", "day") => Value::Int(date::parts(int(&a[0])).2),
+            ("date", "weekday") => Value::Int(date::weekday(int(&a[0]))),
+            ("date", "add_days") => match int(&a[0]).checked_add(int(&a[1])) {
+                Some(n) if date::in_range(n) => Value::Int(n),
+                _ => return trap(date::OUT_OF_RANGE),
+            },
+            ("date", "add_months") => match date::add_months(int(&a[0]), int(&a[1])) {
+                Some(n) => Value::Int(n),
+                None => return trap(date::OUT_OF_RANGE),
+            },
+            ("date", "days_between") => Value::Int(int(&a[1]) - int(&a[0])),
+            ("date", "from_ms") => match date::from_ms(int(&a[0])) {
+                Some(n) => Value::Int(n),
+                None => return trap(date::OUT_OF_RANGE),
+            },
+            ("date", "to_ms") => Value::Int(date::to_ms(int(&a[0]))),
+            ("date", "parse_datetime") => match date::parse_datetime(&s(&a[0])) {
+                Some(ms) => variant("Ok", vec![Value::Int(ms)]),
+                None => bad_input_value(format!(
+                    "invalid date and time: {} (expected YYYY-MM-DDTHH:MM:SS with Z or an offset such as +05:30)",
+                    s(&a[0])
+                )),
+            },
+            ("date", "format_datetime") => match date::format_datetime(int(&a[0])) {
+                Some(t) => str_v(&t),
+                None => return trap(date::OUT_OF_RANGE),
+            },
             ("json", "parse") => json_value(json::parse(&s(&a[0]))),
             ("json", "to_str" | "pretty") => {
                 let mut out = String::new();

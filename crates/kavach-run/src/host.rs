@@ -99,6 +99,7 @@ pub fn trap_message(code: i64) -> String {
         abi::TRAP_DECIMAL_OVERFLOW => "decimal overflow".into(),
         abi::TRAP_DECIMAL_PLACES => "decimal places must be between 0 and 18".into(),
         abi::TRAP_JSON_DEPTH => "json nesting deeper than 128 levels".into(),
+        abi::TRAP_DATE_RANGE => "date out of range: years run from 1 to 9999".into(),
         n => format!("trap code {n}"),
     }
 }

@@ -19,6 +19,7 @@ pub const TRAP_DIVIDE_BY_ZERO: i64 = 2;
 pub const TRAP_DECIMAL_OVERFLOW: i64 = 7;
 pub const TRAP_DECIMAL_PLACES: i64 = 8;
 pub const TRAP_JSON_DEPTH: i64 = 9;
+pub const TRAP_DATE_RANGE: i64 = 10;
 pub const TRAP_OUT_OF_MEMORY: i64 = 4;
 pub const TRAP_BAD_VALUE: i64 = 5;
 
@@ -1669,4 +1670,243 @@ pub extern "C" fn json_array(xs: i64) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn json_object(m: i64) -> i64 {
     json_wrap(5, m)
+}
+
+const DATE_MIN: i64 = -719_162;
+const DATE_MAX: i64 = 2_932_896;
+const MS_PER_DAY: i64 = 86_400_000;
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+fn days_in_month(y: i64, m: i64) -> i64 {
+    match m {
+        2 if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+fn date_ok(d: i64) -> i64 {
+    if !(DATE_MIN..=DATE_MAX).contains(&d) {
+        trap(TRAP_BAD_VALUE);
+    }
+    d
+}
+
+fn date_in_range(d: Option<i64>) -> i64 {
+    match d {
+        Some(d) if (DATE_MIN..=DATE_MAX).contains(&d) => d,
+        _ => trap(TRAP_DATE_RANGE),
+    }
+}
+
+fn civil_ok(y: i64, m: i64, d: i64) -> Option<i64> {
+    let valid = (1..=9999).contains(&y) && (1..=12).contains(&m) && d >= 1 && d <= days_in_month(y, m);
+    valid.then(|| days_from_civil(y, m, d))
+}
+
+fn two_digits_at(t: &[u8], from: usize, n: usize) -> Option<i64> {
+    let mut v = 0;
+    for &c in t.get(from..from + n)? {
+        if !c.is_ascii_digit() {
+            return None;
+        }
+        v = v * 10 + i64::from(c - b'0');
+    }
+    Some(v)
+}
+
+fn parse_ymd(t: &[u8]) -> Option<i64> {
+    if t.get(4) != Some(&b'-') || t.get(7) != Some(&b'-') {
+        return None;
+    }
+    civil_ok(two_digits_at(t, 0, 4)?, two_digits_at(t, 5, 2)?, two_digits_at(t, 8, 2)?)
+}
+
+fn write_ymd(out: &mut StrBuilder, d: i64) {
+    let (y, m, dd) = civil_from_days(d);
+    let _ = write!(out, "{y:04}-{m:02}-{dd:02}");
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn date_parse(s: i64) -> i64 {
+    let t = bytes(s);
+    match parse_ymd(t).filter(|_| t.len() == 10) {
+        Some(d) => ok_v(d),
+        None => bad_input(new_str(&[b"invalid date: ", t, b" (expected YYYY-MM-DD)"])),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn date_to_str(d: i64) -> i64 {
+    let mut out = StrBuilder::new(10);
+    write_ymd(&mut out, date_ok(d));
+    out.finish()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn date_new(y: i64, m: i64, d: i64) -> i64 {
+    match civil_ok(y, m, d) {
+        Some(n) => ok_v(n),
+        None => {
+            let mut msg = StrBuilder::new(48);
+            let _ = write!(msg, "invalid date: year {y}, month {m}, day {d}");
+            bad_input(msg.finish())
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn date_year(d: i64) -> i64 {
+    civil_from_days(date_ok(d)).0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn date_month(d: i64) -> i64 {
+    civil_from_days(date_ok(d)).1
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn date_day(d: i64) -> i64 {
+    civil_from_days(date_ok(d)).2
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn date_weekday(d: i64) -> i64 {
+    (date_ok(d) + 3).rem_euclid(7) + 1
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn date_add_days(d: i64, n: i64) -> i64 {
+    date_in_range(date_ok(d).checked_add(n))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn date_add_months(d: i64, n: i64) -> i64 {
+    let (y, m, day) = civil_from_days(date_ok(d));
+    let total = match (y * 12 + m - 1).checked_add(n) {
+        Some(t) => t,
+        None => trap(TRAP_DATE_RANGE),
+    };
+    let (ny, nm) = (total.div_euclid(12), total.rem_euclid(12) + 1);
+    if !(1..=9999).contains(&ny) {
+        trap(TRAP_DATE_RANGE);
+    }
+    days_from_civil(ny, nm, day.min(days_in_month(ny, nm)))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn date_days_between(a: i64, b: i64) -> i64 {
+    date_ok(b) - date_ok(a)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn date_from_ms(ms: i64) -> i64 {
+    date_in_range(Some(ms.div_euclid(MS_PER_DAY)))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn date_to_ms(d: i64) -> i64 {
+    date_ok(d) * MS_PER_DAY
+}
+
+fn parse_datetime(t: &[u8]) -> Option<i64> {
+    let day = parse_ymd(t)?;
+    if !matches!(t.get(10), Some(b'T' | b't' | b' ')) || t.get(13) != Some(&b':') || t.get(16) != Some(&b':') {
+        return None;
+    }
+    let (h, mi, s) = (two_digits_at(t, 11, 2)?, two_digits_at(t, 14, 2)?, two_digits_at(t, 17, 2)?);
+    if h > 23 || mi > 59 || s > 59 {
+        return None;
+    }
+    let mut i = 19;
+    let mut milli = 0;
+    if t.get(i) == Some(&b'.') {
+        let start = i + 1;
+        i = start;
+        while matches!(t.get(i), Some(c) if c.is_ascii_digit()) {
+            i += 1;
+        }
+        let n = i - start;
+        if n == 0 || n > 9 {
+            return None;
+        }
+        for k in 0..3 {
+            milli = milli * 10 + if k < n { i64::from(t[start + k] - b'0') } else { 0 };
+        }
+    }
+    let offset = match t.get(i) {
+        Some(b'Z' | b'z') => {
+            i += 1;
+            0
+        }
+        Some(&c @ (b'+' | b'-')) => {
+            if t.get(i + 3) != Some(&b':') {
+                return None;
+            }
+            let (oh, om) = (two_digits_at(t, i + 1, 2)?, two_digits_at(t, i + 4, 2)?);
+            if oh > 23 || om > 59 {
+                return None;
+            }
+            i += 6;
+            let o = (oh * 60 + om) * 60_000;
+            if c == b'+' { o } else { -o }
+        }
+        _ => return None,
+    };
+    if i != t.len() {
+        return None;
+    }
+    Some(day * MS_PER_DAY + ((h * 60 + mi) * 60 + s) * 1000 + milli - offset)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn date_parse_datetime(s: i64) -> i64 {
+    let t = bytes(s);
+    match parse_datetime(t) {
+        Some(ms) => ok_v(ms),
+        None => bad_input(new_str(&[
+            b"invalid date and time: ",
+            t,
+            b" (expected YYYY-MM-DDTHH:MM:SS with Z or an offset such as +05:30)",
+        ])),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn date_format_datetime(ms: i64) -> i64 {
+    let d = date_in_range(Some(ms.div_euclid(MS_PER_DAY)));
+    let r = ms.rem_euclid(MS_PER_DAY);
+    let mut out = StrBuilder::new(24);
+    write_ymd(&mut out, d);
+    let _ = write!(
+        out,
+        "T{:02}:{:02}:{:02}.{:03}Z",
+        r / 3_600_000,
+        r / 60_000 % 60,
+        r / 1000 % 60,
+        r % 1000
+    );
+    out.finish()
 }

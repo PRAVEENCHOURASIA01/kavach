@@ -3,7 +3,7 @@ use kavach_perm::Kind;
 
 pub const MODULES: &[&str] = &[
     "fs", "net", "env", "clock", "random", "stdout", "stdin", "str", "list", "map", "int", "dec",
-    "csv", "json",
+    "csv", "json", "date",
 ];
 
 pub const BUILTIN_TYPES: &[&str] = &[
@@ -12,6 +12,7 @@ pub const BUILTIN_TYPES: &[&str] = &[
     "Str",
     "Dec",
     "Json",
+    "Date",
     "Unit",
     "List",
     "Map",
@@ -64,6 +65,22 @@ pub fn module_functions(module: &str) -> &'static [&'static str] {
             "parse", "to_str", "from_int", "to_int", "round", "div", "abs",
         ],
         "csv" => &["parse", "parse_sep", "records", "records_sep", "to_str"],
+        "date" => &[
+            "parse",
+            "to_str",
+            "new",
+            "year",
+            "month",
+            "day",
+            "weekday",
+            "add_days",
+            "add_months",
+            "days_between",
+            "from_ms",
+            "to_ms",
+            "parse_datetime",
+            "format_datetime",
+        ],
         "json" => &[
             "parse", "to_str", "pretty", "get", "at", "has", "kind", "as_str", "as_int", "as_dec",
             "as_bool", "as_list", "as_map", "null", "bool", "int", "dec", "string", "array",
@@ -137,6 +154,15 @@ pub fn lookup(module: &str, name: &str, subst: &mut Subst) -> Option<BuiltinSig>
         ("csv", "records") => sig(vec![Str], io(Ty::list(Ty::map(Str, Str)))),
         ("csv", "records_sep") => sig(vec![Str, Str], io(Ty::list(Ty::map(Str, Str)))),
         ("csv", "to_str") => sig(vec![Ty::list(Ty::list(Str))], Str),
+        ("date", "parse") => sig(vec![Str], io(Ty::date())),
+        ("date", "to_str") => sig(vec![Ty::date()], Str),
+        ("date", "new") => sig(vec![Int, Int, Int], io(Ty::date())),
+        ("date", "year" | "month" | "day" | "weekday" | "to_ms") => sig(vec![Ty::date()], Int),
+        ("date", "add_days" | "add_months") => sig(vec![Ty::date(), Int], Ty::date()),
+        ("date", "days_between") => sig(vec![Ty::date(), Ty::date()], Int),
+        ("date", "from_ms") => sig(vec![Int], Ty::date()),
+        ("date", "parse_datetime") => sig(vec![Str], io(Int)),
+        ("date", "format_datetime") => sig(vec![Int], Str),
         ("json", "parse") => sig(vec![Str], io(Ty::json())),
         ("json", "to_str" | "pretty" | "kind") => sig(vec![Ty::json()], Str),
         ("json", "get") => sig(vec![Ty::json(), Str], io(Ty::json())),
@@ -226,6 +252,7 @@ pub fn method_module(t: &Ty) -> Option<&'static str> {
         Ty::Map(_, _) => Some("map"),
         Ty::Named(n) if n == "Dec" => Some("dec"),
         Ty::Named(n) if n == "Json" => Some("json"),
+        Ty::Named(n) if n == "Date" => Some("date"),
         _ => None,
     }
 }

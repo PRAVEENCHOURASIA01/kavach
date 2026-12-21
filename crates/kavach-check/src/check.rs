@@ -430,7 +430,8 @@ impl Checker {
             }
         };
         match name {
-            "Int" | "Bool" | "Str" | "Dec" | "Json" | "Unit" | "Error" | "HttpResponse" => {
+            "Int" | "Bool" | "Str" | "Dec" | "Json" | "Date" | "Unit" | "Error"
+            | "HttpResponse" => {
                 if !arity(self, 0) {
                     return Ty::Unknown;
                 }
@@ -460,11 +461,11 @@ impl Checker {
                 let a = self.resolve_type(&t.args[0]);
                 let b = self.resolve_type(&t.args[1]);
                 if name == "Map" {
-                    if !matches!(a, Ty::Int | Ty::Str | Ty::Unknown) {
+                    if !matches!(a, Ty::Int | Ty::Str | Ty::Unknown) && a != Ty::date() {
                         self.err(
                             Code::E0202,
                             t.args[0].span,
-                            format!("map keys must be Int or Str, found {a}"),
+                            format!("map keys must be Int, Str or Date, found {a}"),
                         );
                     }
                     Ty::map(a, b)
@@ -962,6 +963,14 @@ impl Checker {
             }
             (Ty::Int, t) if t == Ty::dec() => d = d.with_suggestion(
                 "Int and Dec don't mix: start from a Dec such as `0.0`, or convert with `dec.to_int(...)`, which drops the decimals",
+            ),
+            (Ty::Str, t) if t == Ty::date() => d = d.with_suggestion("convert with `date.to_str(...)`"),
+            (t, Ty::Str) if t == Ty::date() => d = d.with_suggestion("parse with `date.parse(...)?`"),
+            (t, Ty::Int) if t == Ty::date() => d = d.with_suggestion(
+                "make a Date with `date.new(year, month, day)?`, or from Unix milliseconds with `date.from_ms(...)`",
+            ),
+            (Ty::Int, t) if t == Ty::date() => d = d.with_suggestion(
+                "a Date is not a number: use `date.days_between(a, b)`, `date.year(d)` or `date.to_ms(d)`",
             ),
             (t, Ty::Str) if t == Ty::json() => d = d.with_suggestion(
                 "wrap text with `json.string(...)`, or read JSON text with `json.parse(...)?`",
@@ -1557,6 +1566,16 @@ impl Checker {
                     self.expr(rhs);
                     return Ty::Unknown;
                 }
+                if self.subst.resolve(&l) == Ty::date() {
+                    self.err_hint(
+                        Code::E0202,
+                        span,
+                        format!("`{}` does not work on Date values", op.text()),
+                        "move a date with `date.add_days(d, n)` or `date.add_months(d, n)`, and count the days between two dates with `date.days_between(a, b)`",
+                    );
+                    self.expr(rhs);
+                    return Ty::Unknown;
+                }
                 if self.subst.resolve(&l) == Ty::dec() {
                     if matches!(op, BinOp::Div | BinOp::Rem) {
                         self.err_hint(
@@ -1600,7 +1619,12 @@ impl Checker {
                     self.note_type(span, &lt);
                     return Ty::Bool;
                 }
-                let ctx = format!("`{}` compares two Int or two Dec values", op.text());
+                if lt == Ty::date() {
+                    let ctx = format!("`{}` compares a Date with another Date", op.text());
+                    self.expect(rhs, &lt, &ctx);
+                    return Ty::Bool;
+                }
+                let ctx = format!("`{}` compares two Int, Dec or Date values", op.text());
                 if !self.subst.unify(&l, &Ty::Int) && self.subst.shallow(&l) != Ty::Never {
                     self.mismatch(lhs.span, &Ty::Int, &l, &ctx);
                 }
@@ -1627,6 +1651,7 @@ impl Checker {
                 let t = self.subst.resolve(&l);
                 if !matches!(t, Ty::Int | Ty::Bool | Ty::Str | Ty::Unknown | Ty::Never)
                     && t != Ty::dec()
+                    && t != Ty::date()
                 {
                     let hint = match t {
                         Ty::Option(_) | Ty::Result(_, _) | Ty::Named(_) => {
@@ -1638,7 +1663,7 @@ impl Checker {
                         Code::E0202,
                         span,
                         format!(
-                            "`{}` compares Int, Bool, Str or Dec only, found {t}",
+                            "`{}` compares Int, Bool, Str, Dec or Date only, found {t}",
                             op.text()
                         ),
                         hint,
@@ -1958,13 +1983,16 @@ impl Checker {
             self.note_type(span, t);
             let r = self.subst.resolve(t);
             let ok = matches!(r, Ty::Int | Ty::Str | Ty::Unknown | Ty::Var(_))
+                || r == Ty::date()
                 || (*c == Constraint::Sortable && r == Ty::dec());
             if !ok {
                 let msg = match c {
                     Constraint::Sortable => {
-                        format!("`list.sort` sorts lists of Int, Str or Dec only, found List<{r}>")
+                        format!(
+                            "`list.sort` sorts lists of Int, Str, Dec or Date only, found List<{r}>"
+                        )
                     }
-                    Constraint::MapKey => format!("map keys must be Int or Str, found {r}"),
+                    Constraint::MapKey => format!("map keys must be Int, Str or Date, found {r}"),
                 };
                 self.err(Code::E0202, span, msg);
             }

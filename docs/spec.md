@@ -20,7 +20,7 @@ Version: draft 0 (Phase 0). This document is normative for the compiler and runt
   - `TYPE_IDENT` = `[A-Z][A-Za-z0-9]*` for types, enum variants and type aliases.
   Using the wrong case for a declaration is an error (E0103).
 - **Keywords:** `fn struct enum type const let var if else match while for in return break continue needs and or not true false`.
-- **Reserved module names:** `fs net env clock random stdout stdin str list map int dec csv json`. They cannot be used as identifiers.
+- **Reserved module names:** `fs net env clock random stdout stdin str list map int dec csv json date`. They cannot be used as identifiers.
 - **Literals:**
   - Integers: decimal only, `0` or `[1-9][0-9]*`. Negative numbers use unary `-`. A literal outside the i64 range is an error.
   - Decimals: an integer part, `.`, and at least one digit, such as `12.50` or `0.08`. The integer part follows the integer rules, so `01.5` is an error. At most 18 digits may follow the point, and at most 38 digits in all. A decimal keeps the places it was written with: `1.50` has two.
@@ -95,11 +95,12 @@ Notes on the grammar:
 | `Int` | 64-bit signed integer. Overflow traps. |
 | `Dec` | Exact decimal number: up to 38 significant digits, up to 18 of them after the point. It keeps its number of decimal places, so `1.50` prints as `1.50`. |
 | `Bool` | `true` or `false`. |
+| `Date` | A calendar date from 0001-01-01 to 9999-12-31 in the proleptic Gregorian calendar, with no time of day and no time zone. |
 | `Json` | A JSON value: null, a boolean, a number, a string, an array or an object. It is read and built only through the `json` module. |
 | `Str` | Immutable UTF-8 text. Lengths and indices count Unicode scalar values. |
 | `Unit` | The type of `()`. |
 | `List<T>` | Immutable sequence. |
-| `Map<K, V>` | Immutable map. `K` must be `Int` or `Str`. Iteration order is sorted by key. |
+| `Map<K, V>` | Immutable map. `K` must be `Int`, `Str` or `Date`. Iteration order is sorted by key. |
 | `Option<T>` | `Some(T)` or `None`. |
 | `Result<T, E>` | `Ok(T)` or `Err(E)`. |
 | `Error` | Built-in error enum used by the standard library. |
@@ -126,8 +127,8 @@ Typing rules that differ from what models may expect:
 
 - **No user generics in the MVP.** Only built-in types are generic.
 - **No implicit conversions.** `Int` never becomes `Str` or `Dec`; use `int.to_str` or `dec.from_int`.
-- **Equality** (`==`, `!=`) is defined only on `Int`, `Bool`, `Str` and `Dec`. Ordering (`<` and the rest) only on `Int` and `Dec`. Both sides must have the same type. On `Dec` they compare values, so `1.5 == 1.50`. `Json` values cannot be compared; compare `json.to_str(a) == json.to_str(b)` instead.
-- **Arithmetic.** `+ - * / %` work on two `Int` values. `+ - *` work on two `Dec` values; `/` and `%` on `Dec` are errors, because a quotient needs a number of places: use `dec.div(a, b, places)`. `++` is only on `Str`.
+- **Equality** (`==`, `!=`) is defined only on `Int`, `Bool`, `Str`, `Dec` and `Date`. Ordering (`<` and the rest) only on `Int`, `Dec` and `Date`; a later date is greater. Both sides must have the same type. On `Dec` they compare values, so `1.5 == 1.50`. `Json` values cannot be compared; compare `json.to_str(a) == json.to_str(b)` instead.
+- **Arithmetic.** `+ - * / %` work on two `Int` values. `+ - *` work on two `Dec` values; `/` and `%` on `Dec` are errors, because a quotient needs a number of places: use `dec.div(a, b, places)`. `Date` has no arithmetic operators: use `date.add_days`, `date.add_months` and `date.days_between`. `++` is only on `Str`.
 - **Variant names are global.** Every enum variant name must be unique across the program and the built-ins (`Some None Ok Err NotFound Denied IoError NetError BadInput`). Variants are written unqualified: `Circle(2)`, not `Shape.Circle(2)`. A duplicate is an error (E0207).
 - **Local type inference.** A `let` or `var` without a type takes the type of its initialiser. An initialiser whose type is not fully known (`[]`, `map.empty()`, `None`) needs an annotation (E0208).
 - **Unused results.** An expression statement whose type is not `Unit` is an error (E0204). Discard on purpose with `let _ = expr;`.
@@ -325,6 +326,18 @@ All functions are called as `module.name(args)`. Functions with no permission co
 | `csv.records(text)` | `Str -> Result<List<Map<Str, Str>>, Error>`, one map per row after the header | | |
 | `csv.records_sep(text, sep)` | `Str, Str -> Result<List<Map<Str, Str>>, Error>` | | |
 | `csv.to_str(rows)` | `List<List<Str>> -> Str` | | |
+| `date.parse(s)` | `Str -> Result<Date, Error>`, for `YYYY-MM-DD` | | |
+| `date.to_str(d)` | `Date -> Str`, as `YYYY-MM-DD` | | |
+| `date.new(year, month, day)` | `Int, Int, Int -> Result<Date, Error>` | | |
+| `date.year(d)`, `date.month(d)`, `date.day(d)` | `Date -> Int` | | |
+| `date.weekday(d)` | `Date -> Int`, 1 for Monday to 7 for Sunday | | |
+| `date.add_days(d, n)` | `Date, Int -> Date` | | |
+| `date.add_months(d, n)` | `Date, Int -> Date` | | |
+| `date.days_between(a, b)` | `Date, Date -> Int`, the days from `a` to `b` | | |
+| `date.from_ms(ms)` | `Int -> Date`, the UTC date of a Unix time in milliseconds | | |
+| `date.to_ms(d)` | `Date -> Int`, midnight UTC as Unix milliseconds | | |
+| `date.parse_datetime(s)` | `Str -> Result<Int, Error>`, an RFC 3339 timestamp as Unix milliseconds | | |
+| `date.format_datetime(ms)` | `Int -> Str`, Unix milliseconds as an RFC 3339 timestamp in UTC | | |
 | `json.parse(text)` | `Str -> Result<Json, Error>` | | |
 | `json.to_str(j)` | `Json -> Str`, on one line | | |
 | `json.pretty(j)` | `Json -> Str`, indented by two spaces | | |
@@ -347,7 +360,7 @@ All functions are called as `module.name(args)`. Functions with no permission co
 | `list.push(xs, x)` | `List<T>, T -> List<T>` | | |
 | `list.concat(a, b)` | `List<T>, List<T> -> List<T>` | | |
 | `list.range(from, to)` | `Int, Int -> List<Int>`, half-open | | |
-| `list.sort(xs)` | `List<T> -> List<T>`, where `T` is `Int`, `Str` or `Dec` | | |
+| `list.sort(xs)` | `List<T> -> List<T>`, where `T` is `Int`, `Str`, `Dec` or `Date` | | |
 | `list.reverse(xs)` | `List<T> -> List<T>` | | |
 | `map.empty()` | `-> Map<K, V>` | | |
 | `map.get(m, k)` | `Map<K, V>, K -> Option<V>` | | |
@@ -402,6 +415,9 @@ The library deliberately leaves out: symlink creation, hard links, rename, chmod
 - **`csv.parse_sep` and `csv.records_sep`** take the separator as a one-character string, such as `";"` or `"\t"`. It must be ASCII and not a quote or a line break; anything else fails with `BadInput`.
 - **`csv.records`** takes the first row as the field names and returns one map per later row. It fails with `BadInput` when a row has a different number of fields from the header, naming the line, or when the header repeats a name. Values stay text: convert them with `int.parse` or `dec.parse`.
 - **`csv.to_str`** writes each row followed by `\n`, with fields separated by `,`. It quotes a field that contains `,`, `"`, `\r` or `\n`, doubling its quotes, and a row made of one empty field, so `csv.parse` reads back the same rows. A row with no fields is written as an empty line, which `csv.parse` skips.
+- **`date.parse`** accepts exactly `YYYY-MM-DD` with a real date, such as `2024-02-29`, and fails with `BadInput("invalid date: <s> (expected YYYY-MM-DD)")`. `date.new` fails with `BadInput("invalid date: year Y, month M, day D")`.
+- **`date.add_months`** keeps the day of the month when it can and otherwise uses the month's last day, so a month after 2024-01-31 is 2024-02-29. `date.days_between(a, b)` is negative when `b` is earlier than `a`.
+- **Timestamps are `Int` Unix milliseconds in UTC**, like `clock.now_ms()`. `date.parse_datetime` accepts `YYYY-MM-DD`, then `T`, `t` or a space, then `HH:MM:SS`, an optional fraction of 1 to 9 digits, and `Z`, `z` or an offset such as `+05:30`. A time without a zone is rejected, because its meaning depends on where it was written. Digits after the third of the fraction are dropped, not rounded. The error is `BadInput("invalid date and time: <s> (expected YYYY-MM-DDTHH:MM:SS with Z or an offset such as +05:30)")`. `date.format_datetime` always writes milliseconds and `Z`, such as `2024-03-15T10:30:00.123Z`.
 - **`json.parse`** follows RFC 8259 strictly, except that it ignores a leading byte-order mark. It fails with `BadInput("json: <problem> at line L, column C")`, where the column counts characters. The problems are `expected a value`, `invalid number`, `invalid escape`, `control character in string`, `unterminated string`, `expected a string key`, ``expected `:` ``, ``expected `,` or `]` ``, ``expected `,` or `}` ``, `unexpected text after the value` and `nesting deeper than 128 levels`. A `\u` escape for a UTF-16 surrogate must be one half of a valid pair. When an object repeats a key, the last value wins.
 - **JSON numbers keep their text.** `json.parse` accepts any JSON number, and `json.to_str` writes it back exactly as written, so `12.50` and `1E+400` survive a round trip. `json.as_dec` fails when the number needs more than 38 digits or 18 places. `json.as_int` fails when the number is not whole or does not fit an `Int`; `3.0` and `3e2` count as whole. `json.int` and `json.dec` write numbers as `int.to_str` and `dec.to_str` do.
 - **JSON objects are maps**, so `json.to_str` and `json.pretty` write their keys in sorted order, bytewise. Strings are written as UTF-8 with `"`, `\` and characters below U+0020 escaped: `\n`, `\r`, `\t`, `\b` and `\f` by name, the rest as `\u00XX`. `json.pretty` puts each element on its own line, indents two spaces per level, writes empty arrays and objects as `[]` and `{}`, and adds no final newline.
@@ -502,6 +518,7 @@ A trap ends the program immediately with exit code 2 and a message on stderr. Tr
 - a `Dec` result with more than 38 digits (`decimal overflow`), and `dec.to_int` of a value outside the `Int` range;
 - `dec.div` by zero, and `dec.round` or `dec.div` with places outside 0 to 18;
 - `json.array` or `json.object` building a value nested deeper than 128 levels;
+- a `date` function whose result falls outside the years 1 to 9999 (`date out of range`);
 - division or remainder by zero, and `i64::MIN / -1` (`i64::MIN % -1` is 0);
 - `random.int(lo, hi)` with `lo > hi`;
 - a host function given a malformed value, which only a hand-written module can do;

@@ -44,6 +44,9 @@ impl Ty {
     pub fn dec() -> Ty {
         Ty::Named("Dec".to_string())
     }
+    pub fn date() -> Ty {
+        Ty::Named("Date".to_string())
+    }
     pub fn json() -> Ty {
         Ty::Named("Json".to_string())
     }

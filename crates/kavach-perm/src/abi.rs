@@ -24,6 +24,7 @@ pub const TRAP_OUTPUT_LIMIT: i64 = 6;
 pub const TRAP_DECIMAL_OVERFLOW: i64 = 7;
 pub const TRAP_DECIMAL_PLACES: i64 = 8;
 pub const TRAP_JSON_DEPTH: i64 = 9;
+pub const TRAP_DATE_RANGE: i64 = 10;
 
 pub struct HostFn {
     pub name: &'static str,
@@ -200,6 +201,20 @@ pub const RT_FNS: &[(&str, usize)] = &[
     ("json_string", 1),
     ("json_array", 1),
     ("json_object", 1),
+    ("date_parse", 1),
+    ("date_to_str", 1),
+    ("date_new", 3),
+    ("date_year", 1),
+    ("date_month", 1),
+    ("date_day", 1),
+    ("date_weekday", 1),
+    ("date_add_days", 2),
+    ("date_add_months", 2),
+    ("date_days_between", 2),
+    ("date_from_ms", 1),
+    ("date_to_ms", 1),
+    ("date_parse_datetime", 1),
+    ("date_format_datetime", 1),
 ];
 
 pub fn candidate_text(entries: &[String]) -> String {
