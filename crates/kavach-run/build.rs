@@ -48,8 +48,13 @@ fn find_rustc() -> Vec<String> {
 
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let src = manifest_dir.join("../kavach-rt/rt.rs");
+    let src = std::fs::canonicalize(manifest_dir.join("../kavach-rt/rt.rs"))
+        .expect("find the Kavach runtime library source");
     println!("cargo:rerun-if-changed={}", src.display());
+    let remap = format!(
+        "--remap-path-prefix={}=kavach-rt",
+        src.parent().expect("source folder").display()
+    );
     println!("cargo:rerun-if-env-changed=KAVACH_RT_RUSTC");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("rt.wasm");
     let rustc = find_rustc();
@@ -74,8 +79,9 @@ fn main() {
             "lto=fat",
             "-C",
             "codegen-units=1",
-            "-o",
         ])
+        .arg(&remap)
+        .arg("-o")
         .arg(&out)
         .arg(&src)
         .status()

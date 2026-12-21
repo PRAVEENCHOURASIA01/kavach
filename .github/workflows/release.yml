@@ -1,0 +1,202 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-apple-darwin
+            os: macos-latest
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Folders outside the checkout
+        run: |
+          echo "KAVACH_DIST=$RUNNER_TEMP/dist" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}, wasm32-unknown-unknown
+      - name: Install musl tools
+        if: endsWith(matrix.target, '-musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build and package
+        run: ./scripts/release-build.sh ${{ matrix.target }}
+      - name: Install Rosetta to run the Intel build
+        if: matrix.target == 'x86_64-apple-darwin'
+        run: sudo softwareupdate --install-rosetta --agree-to-license
+      - name: Smoke test
+        run: |
+          file "$KAVACH_DIST/kavach-${{ matrix.target }}/kavach"
+          sh scripts/smoke-test.sh "$KAVACH_DIST/kavach-${{ matrix.target }}"
+      - name: Smoke test on other Linux distributions
+        if: endsWith(matrix.target, '-musl')
+        run: |
+          for image in alpine:3.20 debian:11 rockylinux:8 amazonlinux:2; do
+            echo "== $image"
+            docker run --rm \
+              -v "$KAVACH_DIST/kavach-${{ matrix.target }}:/kavach:ro" \
+              -v "$PWD:/src:ro" \
+              "$image" sh /src/scripts/smoke-test.sh /kavach
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kavach-${{ matrix.target }}
+          path: ${{ env.KAVACH_DIST }}/kavach-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+
+  installer:
+    name: installer on ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/release
+          merge-multiple: true
+      - name: Serve the release files on this machine
+        run: |
+          cd "$RUNNER_TEMP/release"
+          if command -v sha256sum > /dev/null; then sha256sum *.tar.gz > SHA256SUMS; else shasum -a 256 *.tar.gz > SHA256SUMS; fi
+          cat SHA256SUMS
+          mkdir -p "$RUNNER_TEMP/bad"
+          cp *.tar.gz "$RUNNER_TEMP/bad/"
+          awk '{ c = substr($1, 1, 1); print (c == "0" ? "1" : "0") substr($1, 2) "  " $2 }' SHA256SUMS > "$RUNNER_TEMP/bad/SHA256SUMS"
+          cat "$RUNNER_TEMP/bad/SHA256SUMS"
+          (python3 -m http.server 8000 --bind 127.0.0.1 > /dev/null 2>&1 &)
+          (cd "$RUNNER_TEMP/bad" && python3 -m http.server 8001 --bind 127.0.0.1 > /dev/null 2>&1 &)
+          sleep 2
+      - name: Install with the one-line installer
+        env:
+          KAVACH_DOWNLOAD_URL: http://127.0.0.1:8000
+          KAVACH_INSTALL_DIR: ${{ runner.temp }}/bin
+        run: |
+          sh install.sh
+          "$KAVACH_INSTALL_DIR/kavach" --version
+          sh scripts/smoke-test.sh "$KAVACH_INSTALL_DIR"
+      - name: A wrong checksum stops the install
+        env:
+          KAVACH_DOWNLOAD_URL: http://127.0.0.1:8001
+          KAVACH_INSTALL_DIR: ${{ runner.temp }}/bad-bin
+        run: |
+          if sh install.sh > "$RUNNER_TEMP/bad.log" 2>&1; then
+            echo "the installer accepted a wrong checksum"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/bad.log"
+          grep -q "checksum mismatch" "$RUNNER_TEMP/bad.log"
+          test ! -e "$KAVACH_INSTALL_DIR/kavach"
+      - name: Install in Alpine, which has wget but no curl
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm --network host -v "$PWD:/src:ro" \
+            -e KAVACH_DOWNLOAD_URL=http://127.0.0.1:8000 \
+            alpine:3.20 sh -c 'sh /src/install.sh && /root/.local/bin/kavach --version'
+      - name: Install with Homebrew from a local tap
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          ./scripts/homebrew-formula.sh "$version" "$RUNNER_TEMP/release/SHA256SUMS" http://127.0.0.1:8000 > "$RUNNER_TEMP/kavach.rb"
+          brew tap-new --no-git kavach/local
+          tap="$(brew --repository)/Library/Taps/kavach/homebrew-local"
+          mkdir -p "$tap/Formula"
+          cp "$RUNNER_TEMP/kavach.rb" "$tap/Formula/kavach.rb"
+          brew install kavach/local/kavach
+          brew test kavach/local/kavach
+          "$(brew --prefix)/bin/kavach" --version
+
+  publish:
+    needs: [build, installer]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Check the tag, version and release notes
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match the version in Cargo.toml, $version"
+            exit 1
+          fi
+          test -s "docs/releases/$GITHUB_REF_NAME.md"
+      - name: Checksums
+        run: |
+          cp install.sh release/
+          cd release
+          sha256sum *.tar.gz install.sh > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release/*.tar.gz
+            release/install.sh
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* --verify-tag \
+            --title "Kavach $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
+
+  verify:
+    name: verify the published release on ${{ matrix.os }}
+    needs: publish
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Install with the published one-line installer
+        run: |
+          curl -fsSL "https://github.com/${{ github.repository }}/releases/download/$GITHUB_REF_NAME/install.sh" | sh
+          test "$("$HOME/.local/bin/kavach" --version)" = "kavach ${GITHUB_REF_NAME#v}"
+      - name: Check the build provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$(uname -s)-$(uname -m)" in
+            Darwin-arm64) target=aarch64-apple-darwin ;;
+            Darwin-x86_64) target=x86_64-apple-darwin ;;
+            Linux-x86_64) target=x86_64-unknown-linux-musl ;;
+            Linux-aarch64) target=aarch64-unknown-linux-musl ;;
+          esac
+          curl -fsSLO "https://github.com/${{ github.repository }}/releases/download/$GITHUB_REF_NAME/kavach-$target.tar.gz"
+          gh attestation verify "kavach-$target.tar.gz" --repo "${{ github.repository }}"
