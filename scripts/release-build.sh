@@ -25,7 +25,7 @@ for b in kavach kavach-agent kavach-mcp; do
     exit 1
   fi
 done
-cp LICENSE "$stage/LICENSE"
+cp LICENSE README.md "$stage/"
 
 if tar --version 2>/dev/null | grep -q GNU; then
   tar --owner=0 --group=0 --numeric-owner --sort=name -czf "$dist/$name.tar.gz" -C "$dist" "$name"
