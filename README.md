@@ -16,7 +16,12 @@ The cost: Kavach solved fewer tasks (30% against 65%). See [Benchmark](#benchmar
 
 ## Quick start (Apple Silicon, about 5 minutes)
 
-You need Rust from [rustup](https://rustup.rs) and the WebAssembly target. Build output goes to `~/.cache/kavach`, set by `.cargo/config.toml`.
+**Prebuilt binaries.** The [v0.1.0 release](https://github.com/PRAVEENCHOURASIA01/kavach/releases/tag/v0.1.0) has `kavach`, `kavach-agent` and `kavach-mcp` for macOS 11 or later on Apple Silicon, with a SHA-256 checksum and download steps.
+
+- To use them, skip the build below and set `k` to the extracted `kavach`.
+- You still need the clone for the examples.
+
+**From source.** You need Rust from [rustup](https://rustup.rs) and the WebAssembly target. Build output goes to `~/.cache/kavach`, set by `.cargo/config.toml`.
 
 ```
 git clone https://github.com/PRAVEENCHOURASIA01/kavach && cd kavach
