@@ -96,6 +96,8 @@ pub fn trap_message(code: i64) -> String {
         abi::TRAP_OUT_OF_MEMORY => "out of memory".into(),
         abi::TRAP_BAD_VALUE => "invalid value passed to the runtime".into(),
         abi::TRAP_OUTPUT_LIMIT => "stdout output limit exceeded".into(),
+        abi::TRAP_DECIMAL_OVERFLOW => "decimal overflow".into(),
+        abi::TRAP_DECIMAL_PLACES => "decimal places must be between 0 and 18".into(),
         n => format!("trap code {n}"),
     }
 }

@@ -35,6 +35,7 @@ Every Kavach value is one `i64`.
 | `Bool` | 0 or 1 |
 | `Unit` | 0 |
 | `Str` | pointer to `[len][bytes...]` |
+| `Dec` | pointer to `[lo][hi][places]`: the low and high words of a two's-complement 128-bit integer `m`, and the number of places `s`, for the value m / 10^s |
 | `List<T>` | pointer to a header `[len][buf]`; `buf` points to `[used][cap][elems...]` |
 | `Map<K, V>` | pointer to a persistent AVL node `[key][val][left][right][height]`; 0 is the empty map |
 | `Option`, `Result`, `Error`, user enums | pointer to `[tag][fields...]` |
@@ -45,6 +46,7 @@ Words are 8 bytes, little-endian.
 
 - **Tags.** `Some` = 0, `None` = 1, `Ok` = 0, `Err` = 1, so `?` is one test: tag 1 returns the value unchanged. `Error` variants are `NotFound` 0, `Denied` 1, `IoError` 2, `NetError` 3, `BadInput` 4. A user enum uses the variant's index.
 - **Lists are persistent with cheap pushes.** `list.push(xs, x)` writes in place when `xs` is the newest list on its buffer (`len == used`) and there is spare capacity. Otherwise it copies into a buffer of double the capacity. Older lists sharing the buffer keep their own `len`, so they never see the new element. A loop that builds a list with `push` is amortised O(1) per element.
+- **Decimals** are immutable. Every result is checked to have fewer than 39 digits, and `places` to be from 0 to 18, so a malformed decimal from a hand-written module traps rather than being read wrongly.
 - **Maps** are persistent AVL trees. `set` and `remove` copy one path, and `keys` is an in-order walk. Keys compare as integers or bytewise as strings; the compiler passes the key kind.
 - **Memory** is a bump allocator in the runtime library's linear memory with no collector (spec section 12). Running out traps with "out of memory".
 
@@ -154,6 +156,10 @@ Each module is written in WAT by hand and handed to `kavach_run::run` directly, 
 
 - Removing the manifest filter on candidates fails `network_hosts_must_match_exactly`.
 - Disabling the import check fails `import_of_ungranted_kind_is_refused`.
+
+### Standard library cross-checks
+
+`stdlib.rs` runs each program twice: compiled to WebAssembly, and in the interpreter, whose library is written independently. Both must print exactly the expected output, traps included. For decimals it covers places, rounding, division, comparison, parsing edge cases and every trap, plus 720 seeded random operations on which the two implementations must agree.
 
 ### Differential testing
 

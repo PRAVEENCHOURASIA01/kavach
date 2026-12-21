@@ -1,3 +1,6 @@
+mod dec;
+
+use dec::{Dec, Fault};
 use kavach_check::{CheckResult, Env};
 use kavach_syntax::ast::*;
 use std::collections::{BTreeMap, HashMap};
@@ -12,6 +15,7 @@ pub enum Key {
 #[derive(Debug, Clone)]
 pub enum Value {
     Int(i64),
+    Dec(Dec),
     Bool(bool),
     Str(Rc<str>),
     Unit,
@@ -62,6 +66,20 @@ fn trap<T>(msg: &str) -> R<T> {
 
 fn overflow<T>() -> R<T> {
     trap("integer overflow")
+}
+
+fn decimal(r: Result<Dec, Fault>) -> R<Value> {
+    match r {
+        Ok(d) => Ok(Value::Dec(d)),
+        Err(f) => trap(f.message()),
+    }
+}
+
+fn dec(v: &Value) -> Dec {
+    match v {
+        Value::Dec(d) => *d,
+        other => panic!("expected Dec, found {other:?}"),
+    }
 }
 
 pub fn run(program: &Program, checked: &CheckResult, io: &mut Io) -> Outcome {
@@ -172,6 +190,7 @@ fn equal(a: &Value, b: &Value) -> bool {
         (Value::Int(x), Value::Int(y)) => x == y,
         (Value::Bool(x), Value::Bool(y)) => x == y,
         (Value::Str(x), Value::Str(y)) => x == y,
+        (Value::Dec(x), Value::Dec(y)) => x.cmp(*y) == std::cmp::Ordering::Equal,
         (Value::Unit, Value::Unit) => true,
         other => panic!("equality on {other:?}"),
     }
@@ -324,6 +343,11 @@ impl<'a> Interp<'a> {
     fn expr(&mut self, e: &Expr) -> R<Value> {
         match &e.kind {
             ExprKind::Int(n) => Ok(Value::Int(*n)),
+            ExprKind::Dec(t) => {
+                let (m, s) =
+                    kavach_syntax::lexer::decimal_parts(t).expect("checked decimal literal");
+                Ok(Value::Dec(Dec { m, s }))
+            }
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
             ExprKind::Unit => Ok(Value::Unit),
             ExprKind::Str(t) => Ok(str_v(t)),
@@ -349,6 +373,7 @@ impl<'a> Interp<'a> {
             ExprKind::Unary { op, expr } => {
                 let v = self.expr(expr)?;
                 match op {
+                    UnOp::Neg if matches!(v, Value::Dec(_)) => Ok(Value::Dec(dec(&v).neg())),
                     UnOp::Neg => match int(&v).checked_neg() {
                         Some(n) => Ok(Value::Int(n)),
                         None => overflow(),
@@ -435,6 +460,22 @@ impl<'a> Interp<'a> {
             _ => {}
         }
         let r = self.expr(rhs)?;
+        if let (Value::Dec(x), Value::Dec(y)) = (&l, &r) {
+            let (x, y) = (*x, *y);
+            let order = x.cmp(y);
+            return match op {
+                BinOp::Add => decimal(x.add(y)),
+                BinOp::Sub => decimal(x.sub(y)),
+                BinOp::Mul => decimal(x.mul(y)),
+                BinOp::Eq => Ok(Value::Bool(order.is_eq())),
+                BinOp::Ne => Ok(Value::Bool(order.is_ne())),
+                BinOp::Lt => Ok(Value::Bool(order.is_lt())),
+                BinOp::Le => Ok(Value::Bool(order.is_le())),
+                BinOp::Gt => Ok(Value::Bool(order.is_gt())),
+                BinOp::Ge => Ok(Value::Bool(order.is_ge())),
+                other => panic!("{other:?} on Dec values"),
+            };
+        }
         let arith = |f: fn(i64, i64) -> Option<i64>| match f(int(&l), int(&r)) {
             Some(n) => Ok(Value::Int(n)),
             None => overflow(),
@@ -578,6 +619,28 @@ impl<'a> Interp<'a> {
                 }
             }
             ("int", "to_str") => Value::Str(int(&a[0]).to_string().into()),
+            ("dec", "parse") => {
+                let t = s(&a[0]);
+                match Dec::parse(&t) {
+                    Some(d) => variant("Ok", vec![Value::Dec(d)]),
+                    None => variant(
+                        "Err",
+                        vec![variant(
+                            "BadInput",
+                            vec![Value::Str(format!("invalid decimal: {t}").into())],
+                        )],
+                    ),
+                }
+            }
+            ("dec", "to_str") => Value::Str(dec(&a[0]).render().into()),
+            ("dec", "from_int") => Value::Dec(Dec::from_int(int(&a[0]))),
+            ("dec", "to_int") => match dec(&a[0]).to_int() {
+                Some(n) => Value::Int(n),
+                None => return overflow(),
+            },
+            ("dec", "round") => return decimal(dec(&a[0]).round(int(&a[1]))),
+            ("dec", "div") => return decimal(dec(&a[0]).div(dec(&a[1]), int(&a[2]))),
+            ("dec", "abs") => Value::Dec(dec(&a[0]).abs()),
             ("int", "parse") => {
                 let t = s(&a[0]);
                 match t.parse::<i64>() {
@@ -622,6 +685,11 @@ impl<'a> Interp<'a> {
                     }
                     Value::List(Rc::new((from..to).map(Value::Int).collect()))
                 }
+            }
+            ("list", "sort") if matches!(list(&a[0]).first(), Some(Value::Dec(_))) => {
+                let mut xs = (*list(&a[0])).clone();
+                xs.sort_by(|x, y| dec(x).cmp(dec(y)));
+                Value::List(Rc::new(xs))
             }
             ("list", "sort") => {
                 let mut xs = (*list(&a[0])).clone();

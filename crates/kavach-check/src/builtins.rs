@@ -2,13 +2,14 @@ use crate::types::{Subst, Ty};
 use kavach_perm::Kind;
 
 pub const MODULES: &[&str] = &[
-    "fs", "net", "env", "clock", "random", "stdout", "stdin", "str", "list", "map", "int",
+    "fs", "net", "env", "clock", "random", "stdout", "stdin", "str", "list", "map", "int", "dec",
 ];
 
 pub const BUILTIN_TYPES: &[&str] = &[
     "Int",
     "Bool",
     "Str",
+    "Dec",
     "Unit",
     "List",
     "Map",
@@ -57,6 +58,9 @@ pub fn module_functions(module: &str) -> &'static [&'static str] {
             "slice",
         ],
         "int" => &["to_str", "parse"],
+        "dec" => &[
+            "parse", "to_str", "from_int", "to_int", "round", "div", "abs",
+        ],
         "list" => &["len", "get", "push", "concat", "range", "sort", "reverse"],
         "map" => &["empty", "get", "set", "has", "remove", "keys"],
         "fs" => &[
@@ -113,6 +117,13 @@ pub fn lookup(module: &str, name: &str, subst: &mut Subst) -> Option<BuiltinSig>
         ("str", "slice") => sig(vec![Str, Int, Int], Ty::option(Str)),
         ("int", "to_str") => sig(vec![Int], Str),
         ("int", "parse") => sig(vec![Str], io(Int)),
+        ("dec", "parse") => sig(vec![Str], io(Ty::dec())),
+        ("dec", "to_str") => sig(vec![Ty::dec()], Str),
+        ("dec", "from_int") => sig(vec![Int], Ty::dec()),
+        ("dec", "to_int") => sig(vec![Ty::dec()], Int),
+        ("dec", "round") => sig(vec![Ty::dec(), Int], Ty::dec()),
+        ("dec", "div") => sig(vec![Ty::dec(), Ty::dec(), Int], Ty::dec()),
+        ("dec", "abs") => sig(vec![Ty::dec()], Ty::dec()),
         ("list", _) => {
             let t = subst.fresh();
             match name {
@@ -182,6 +193,7 @@ pub fn method_module(t: &Ty) -> Option<&'static str> {
         Ty::Int => Some("int"),
         Ty::List(_) => Some("list"),
         Ty::Map(_, _) => Some("map"),
+        Ty::Named(n) if n == "Dec" => Some("dec"),
         _ => None,
     }
 }

@@ -430,7 +430,7 @@ impl Checker {
             }
         };
         match name {
-            "Int" | "Bool" | "Str" | "Unit" | "Error" | "HttpResponse" => {
+            "Int" | "Bool" | "Str" | "Dec" | "Unit" | "Error" | "HttpResponse" => {
                 if !arity(self, 0) {
                     return Ty::Unknown;
                 }
@@ -955,6 +955,14 @@ impl Checker {
         match (self.subst.resolve(expected), self.subst.resolve(actual)) {
             (Ty::Str, Ty::Int) => d = d.with_suggestion("convert with `int.to_str(...)`"),
             (Ty::Int, Ty::Str) => d = d.with_suggestion("parse with `int.parse(...)?`"),
+            (Ty::Str, t) if t == Ty::dec() => d = d.with_suggestion("convert with `dec.to_str(...)`"),
+            (t, Ty::Str) if t == Ty::dec() => d = d.with_suggestion("parse with `dec.parse(...)?`"),
+            (t, Ty::Int) if t == Ty::dec() => {
+                d = d.with_suggestion("convert with `dec.from_int(...)`, or write a Dec such as `1.0`")
+            }
+            (Ty::Int, t) if t == Ty::dec() => d = d.with_suggestion(
+                "Int and Dec don't mix: start from a Dec such as `0.0`, or convert with `dec.to_int(...)`, which drops the decimals",
+            ),
             (x, Ty::Result(inner, _)) if self.subst.unify(&x.clone(), &inner) => {
                 d = d.with_suggestion(
                     "this is a Result: unwrap it with `?` or handle it with `match`",
@@ -1289,6 +1297,7 @@ impl Checker {
         let hint = self.hint.take();
         match &e.kind {
             ExprKind::Int(_) => Ty::Int,
+            ExprKind::Dec(_) => Ty::dec(),
             ExprKind::Str(_) => Ty::Str,
             ExprKind::Bool(_) => Ty::Bool,
             ExprKind::Unit => Ty::Unit,
@@ -1311,8 +1320,16 @@ impl Checker {
             ExprKind::Binary { op, lhs, rhs } => self.binary(*op, lhs, rhs, e.span),
             ExprKind::Unary { op, expr } => match op {
                 UnOp::Neg => {
-                    self.expect(expr, &Ty::Int, "`-` needs an Int");
-                    Ty::Int
+                    let t = self.expr(expr);
+                    if self.subst.resolve(&t) == Ty::dec() {
+                        self.note_type(e.span, &Ty::dec());
+                        Ty::dec()
+                    } else {
+                        if !self.subst.unify(&t, &Ty::Int) && self.subst.shallow(&t) != Ty::Never {
+                            self.mismatch(expr.span, &Ty::Int, &t, "`-` needs an Int or a Dec");
+                        }
+                        Ty::Int
+                    }
                 }
                 UnOp::Not => {
                     self.expect(expr, &Ty::Bool, "`not` needs a Bool");
@@ -1510,6 +1527,22 @@ impl Checker {
                     self.expr(rhs);
                     return Ty::Unknown;
                 }
+                if self.subst.resolve(&l) == Ty::dec() {
+                    if matches!(op, BinOp::Div | BinOp::Rem) {
+                        self.err_hint(
+                            Code::E0202,
+                            span,
+                            format!("`{}` does not work on Dec values", op.text()),
+                            "divide with `dec.div(a, b, places)`, which rounds to the number of decimal places you choose",
+                        );
+                        self.expr(rhs);
+                        return Ty::Unknown;
+                    }
+                    let ctx = format!("`{}` on a Dec needs a Dec on the right", op.text());
+                    self.expect(rhs, &Ty::dec(), &ctx);
+                    self.note_type(span, &Ty::dec());
+                    return Ty::dec();
+                }
                 if !self.subst.unify(&l, &Ty::Int) && self.subst.shallow(&l) != Ty::Never {
                     self.mismatch(lhs.span, &Ty::Int, &l, &ctx);
                 }
@@ -1529,8 +1562,18 @@ impl Checker {
                 Ty::Bool
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                let ctx = format!("`{}` compares Int values only", op.text());
-                self.expect(lhs, &Ty::Int, &ctx);
+                let l = self.expr(lhs);
+                let lt = self.subst.resolve(&l);
+                if lt == Ty::dec() {
+                    let ctx = format!("`{}` compares a Dec with another Dec", op.text());
+                    self.expect(rhs, &lt, &ctx);
+                    self.note_type(span, &lt);
+                    return Ty::Bool;
+                }
+                let ctx = format!("`{}` compares two Int or two Dec values", op.text());
+                if !self.subst.unify(&l, &Ty::Int) && self.subst.shallow(&l) != Ty::Never {
+                    self.mismatch(lhs.span, &Ty::Int, &l, &ctx);
+                }
                 self.expect(rhs, &Ty::Int, &ctx);
                 Ty::Bool
             }
@@ -1552,7 +1595,9 @@ impl Checker {
                     return Ty::Bool;
                 }
                 let t = self.subst.resolve(&l);
-                if !matches!(t, Ty::Int | Ty::Bool | Ty::Str | Ty::Unknown | Ty::Never) {
+                if !matches!(t, Ty::Int | Ty::Bool | Ty::Str | Ty::Unknown | Ty::Never)
+                    && t != Ty::dec()
+                {
                     let hint = match t {
                         Ty::Option(_) | Ty::Result(_, _) | Ty::Named(_) => {
                             "use `match` to inspect the value"
@@ -1562,7 +1607,10 @@ impl Checker {
                     self.err_hint(
                         Code::E0202,
                         span,
-                        format!("`{}` compares Int, Bool or Str only, found {t}", op.text()),
+                        format!(
+                            "`{}` compares Int, Bool, Str or Dec only, found {t}",
+                            op.text()
+                        ),
                         hint,
                     );
                 }
@@ -1879,11 +1927,12 @@ impl Checker {
         for (c, t) in &sig.constraints {
             self.note_type(span, t);
             let r = self.subst.resolve(t);
-            let ok = matches!(r, Ty::Int | Ty::Str | Ty::Unknown | Ty::Var(_));
+            let ok = matches!(r, Ty::Int | Ty::Str | Ty::Unknown | Ty::Var(_))
+                || (*c == Constraint::Sortable && r == Ty::dec());
             if !ok {
                 let msg = match c {
                     Constraint::Sortable => {
-                        format!("`list.sort` sorts lists of Int or Str only, found List<{r}>")
+                        format!("`list.sort` sorts lists of Int, Str or Dec only, found List<{r}>")
                     }
                     Constraint::MapKey => format!("map keys must be Int or Str, found {r}"),
                 };

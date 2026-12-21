@@ -587,6 +587,10 @@ impl Parser {
                 self.bump();
                 ExprKind::Int(n)
             }
+            Tok::Dec(d) => {
+                self.bump();
+                ExprKind::Dec(d)
+            }
             Tok::Str(s) => {
                 self.bump();
                 ExprKind::Str(s)
@@ -1105,6 +1109,10 @@ impl Parser {
             Tok::Int(n) => {
                 self.bump();
                 ExprKind::Int(n)
+            }
+            Tok::Dec(d) => {
+                self.bump();
+                ExprKind::Dec(d)
             }
             Tok::Str(s) => {
                 self.bump();

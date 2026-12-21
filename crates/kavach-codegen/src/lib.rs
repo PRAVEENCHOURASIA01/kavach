@@ -557,6 +557,14 @@ impl<'a> Gen<'a> {
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
             ExprKind::Int(n) => self.i(Instruction::I64Const(*n)),
+            ExprKind::Dec(d) => {
+                let (m, s) =
+                    kavach_syntax::lexer::decimal_parts(d).expect("checked decimal literal");
+                self.i(Instruction::I64Const(m as i64));
+                self.i(Instruction::I64Const((m >> 64) as i64));
+                self.i(Instruction::I64Const(i64::from(s)));
+                self.rt("dec_new");
+            }
             ExprKind::Bool(b) => self.i(Instruction::I64Const(i64::from(*b))),
             ExprKind::Unit => self.i(Instruction::I64Const(0)),
             ExprKind::Str(s) => {
@@ -585,6 +593,10 @@ impl<'a> Gen<'a> {
             }
             ExprKind::Binary { op, lhs, rhs } => self.binary(*op, lhs, rhs, e.span),
             ExprKind::Unary { op, expr } => match op {
+                UnOp::Neg if self.is_dec(e.span) => {
+                    self.expr(expr);
+                    self.rt("dec_neg");
+                }
                 UnOp::Neg => {
                     self.expr(expr);
                     let t = self.local();
@@ -727,6 +739,10 @@ impl<'a> Gen<'a> {
     }
 
     fn binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, span: Span) {
+        if self.is_dec(span) && !matches!(op, BinOp::And | BinOp::Or | BinOp::Concat) {
+            self.dec_binary(op, lhs, rhs);
+            return;
+        }
         match op {
             BinOp::Add => self.checked_arith(lhs, rhs, true),
             BinOp::Sub => self.checked_arith(lhs, rhs, false),
@@ -855,7 +871,38 @@ impl<'a> Gen<'a> {
     }
 
     fn key_kind(&self, span: Span) -> i64 {
-        i64::from(self.types.get(&span) == Some(&Ty::Str))
+        match self.types.get(&span) {
+            Some(Ty::Str) => 1,
+            Some(t) if *t == Ty::dec() => 2,
+            _ => 0,
+        }
+    }
+
+    fn is_dec(&self, span: Span) -> bool {
+        self.types.get(&span) == Some(&Ty::dec())
+    }
+
+    fn dec_binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr) {
+        self.expr(lhs);
+        self.expr(rhs);
+        match op {
+            BinOp::Add => self.rt("dec_add"),
+            BinOp::Sub => self.rt("dec_sub"),
+            BinOp::Mul => self.rt("dec_mul"),
+            _ => {
+                self.rt("dec_cmp");
+                self.i(Instruction::I64Const(0));
+                self.i(match op {
+                    BinOp::Eq => Instruction::I64Eq,
+                    BinOp::Ne => Instruction::I64Ne,
+                    BinOp::Lt => Instruction::I64LtS,
+                    BinOp::Le => Instruction::I64LeS,
+                    BinOp::Gt => Instruction::I64GtS,
+                    _ => Instruction::I64GeS,
+                });
+                self.bool_from_i32();
+            }
+        }
     }
 
     fn builtin(&mut self, module: &str, function: &str, args: &[Arg], span: Span) {

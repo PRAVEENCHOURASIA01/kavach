@@ -221,3 +221,73 @@ fn every_effectful_builtin_carries_its_permission() {
     }
     assert_eq!(effects, 18);
 }
+
+fn first_diag(src: &str) -> (Code, String, String) {
+    let d = check_source(src);
+    let first = d
+        .first()
+        .unwrap_or_else(|| panic!("expected a diagnostic for:\n{src}"));
+    (
+        first.code,
+        first.message.clone(),
+        first.suggestion.clone().unwrap_or_default(),
+    )
+}
+
+#[test]
+fn decimals_have_operators_comparisons_and_sorting() {
+    ok(&with_main(
+        "fn total(xs: List<Dec>, rate: Dec) -> Dec {\n    var sum = 0.0;\n    for x in xs {\n        sum = sum + (x * rate);\n    }\n    if sum > 100.00 {\n        return -sum;\n    }\n    sum\n}\n\nfn ordered(xs: List<Dec>) -> List<Dec> {\n    list.sort(xs)\n}\n\nconst tax: Dec = 0.08;",
+    ));
+}
+
+#[test]
+fn decimal_mistakes_get_specific_hints() {
+    let (code, msg, hint) = first_diag(&with_main("fn half(a: Dec) -> Dec {\n    a / 2.0\n}"));
+    assert_eq!(code, Code::E0202);
+    assert!(
+        msg.contains("`/` does not work on Dec") && hint.contains("dec.div(a, b, places)"),
+        "{msg} / {hint}"
+    );
+    let (_, msg, hint) = first_diag(&with_main("fn more(a: Dec) -> Dec {\n    a + 1\n}"));
+    assert!(
+        msg.contains("expected Dec, found Int") && hint.contains("dec.from_int"),
+        "{msg} / {hint}"
+    );
+    let (_, msg, hint) = first_diag(&with_main(
+        "fn sum(xs: List<Dec>) -> Int {\n    var total = 0;\n    for x in xs {\n        total = total + x;\n    }\n    total\n}",
+    ));
+    assert!(
+        msg.contains("expected Int, found Dec") && hint.contains("start from a Dec such as `0.0`"),
+        "{msg} / {hint}"
+    );
+    let (_, msg, hint) = first_diag(&with_main(
+        "fn label(a: Dec) -> Str {\n    \"total: \" ++ a\n}",
+    ));
+    assert!(
+        msg.contains("found Dec") && hint.contains("dec.to_str"),
+        "{msg} / {hint}"
+    );
+    let (_, _, hint) = first_diag(&with_main(
+        "fn keep(d: Dec) -> Dec {\n    d\n}\n\nfn read(s: Str) -> Dec {\n    keep(s)\n}",
+    ));
+    assert!(hint.contains("dec.parse"), "{hint}");
+}
+
+#[test]
+fn decimal_literals_are_checked_when_lexed() {
+    let (code, msg, _) = first_diag(&with_main("const x: Dec = 1.1234567890123456789;"));
+    assert!(
+        code == Code::E0104 && msg.contains("more than 18 decimal places"),
+        "{msg}"
+    );
+    let (code, msg, _) = first_diag(&with_main("const x: Dec = 01.5;"));
+    assert!(code == Code::E0104 && msg.contains("leading zero"), "{msg}");
+    let (code, msg, _) = first_diag(&with_main(
+        "const x: Dec = 1234567890123456789012345678901234567890.5;",
+    ));
+    assert!(
+        code == Code::E0104 && msg.contains("more than 38 digits"),
+        "{msg}"
+    );
+}

@@ -41,6 +41,9 @@ impl Ty {
     pub fn error() -> Ty {
         Ty::Named("Error".to_string())
     }
+    pub fn dec() -> Ty {
+        Ty::Named("Dec".to_string())
+    }
 
     pub fn has_vars(&self) -> bool {
         match self {

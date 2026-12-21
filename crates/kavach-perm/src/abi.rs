@@ -21,6 +21,8 @@ pub const TRAP_RANDOM_RANGE: i64 = 3;
 pub const TRAP_OUT_OF_MEMORY: i64 = 4;
 pub const TRAP_BAD_VALUE: i64 = 5;
 pub const TRAP_OUTPUT_LIMIT: i64 = 6;
+pub const TRAP_DECIMAL_OVERFLOW: i64 = 7;
+pub const TRAP_DECIMAL_PLACES: i64 = 8;
 
 pub struct HostFn {
     pub name: &'static str,
@@ -159,6 +161,19 @@ pub const RT_FNS: &[(&str, usize)] = &[
     ("map_set", 4),
     ("map_remove", 3),
     ("map_keys", 1),
+    ("dec_new", 3),
+    ("dec_add", 2),
+    ("dec_sub", 2),
+    ("dec_mul", 2),
+    ("dec_neg", 1),
+    ("dec_cmp", 2),
+    ("dec_parse", 1),
+    ("dec_to_str", 1),
+    ("dec_from_int", 1),
+    ("dec_to_int", 1),
+    ("dec_round", 2),
+    ("dec_div", 3),
+    ("dec_abs", 1),
 ];
 
 pub fn candidate_text(entries: &[String]) -> String {

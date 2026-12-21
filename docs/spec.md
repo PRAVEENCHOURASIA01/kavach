@@ -20,9 +20,10 @@ Version: draft 0 (Phase 0). This document is normative for the compiler and runt
   - `TYPE_IDENT` = `[A-Z][A-Za-z0-9]*` for types, enum variants and type aliases.
   Using the wrong case for a declaration is an error (E0103).
 - **Keywords:** `fn struct enum type const let var if else match while for in return break continue needs and or not true false`.
-- **Reserved module names:** `fs net env clock random stdout stdin str list map int`. They cannot be used as identifiers.
+- **Reserved module names:** `fs net env clock random stdout stdin str list map int dec`. They cannot be used as identifiers.
 - **Literals:**
   - Integers: decimal only, `0` or `[1-9][0-9]*`. Negative numbers use unary `-`. A literal outside the i64 range is an error.
+  - Decimals: an integer part, `.`, and at least one digit, such as `12.50` or `0.08`. The integer part follows the integer rules, so `01.5` is an error. At most 18 digits may follow the point, and at most 38 digits in all. A decimal keeps the places it was written with: `1.50` has two.
   - Strings: `"..."` with escapes `\n \t \r \\ \" \u{HEX}`. Any other escape is an error. Strings cannot span lines.
   - Booleans: `true`, `false`.
   - Unit: `()`.
@@ -92,6 +93,7 @@ Notes on the grammar:
 | Type | Meaning |
 |---|---|
 | `Int` | 64-bit signed integer. Overflow traps. |
+| `Dec` | Exact decimal number: up to 38 significant digits, up to 18 of them after the point. It keeps its number of decimal places, so `1.50` prints as `1.50`. |
 | `Bool` | `true` or `false`. |
 | `Str` | Immutable UTF-8 text. Lengths and indices count Unicode scalar values. |
 | `Unit` | The type of `()`. |
@@ -122,9 +124,9 @@ It is named `Error` rather than `Err` because `Err` is the `Result` variant.
 Typing rules that differ from what models may expect:
 
 - **No user generics in the MVP.** Only built-in types are generic.
-- **No implicit conversions.** `Int` never becomes `Str`; use `int.to_str`.
-- **Equality** (`==`, `!=`) is defined only on `Int`, `Bool` and `Str`. Ordering (`<` and the rest) only on `Int`.
-- **Arithmetic** is only on `Int`. `++` is only on `Str`.
+- **No implicit conversions.** `Int` never becomes `Str` or `Dec`; use `int.to_str` or `dec.from_int`.
+- **Equality** (`==`, `!=`) is defined only on `Int`, `Bool`, `Str` and `Dec`. Ordering (`<` and the rest) only on `Int` and `Dec`. Both sides must have the same type. On `Dec` they compare values, so `1.5 == 1.50`.
+- **Arithmetic.** `+ - * / %` work on two `Int` values. `+ - *` work on two `Dec` values; `/` and `%` on `Dec` are errors, because a quotient needs a number of places: use `dec.div(a, b, places)`. `++` is only on `Str`.
 - **Variant names are global.** Every enum variant name must be unique across the program and the built-ins (`Some None Ok Err NotFound Denied IoError NetError BadInput`). Variants are written unqualified: `Circle(2)`, not `Shape.Circle(2)`. A duplicate is an error (E0207).
 - **Local type inference.** A `let` or `var` without a type takes the type of its initialiser. An initialiser whose type is not fully known (`[]`, `map.empty()`, `None`) needs an annotation (E0208).
 - **Unused results.** An expression statement whose type is not `Unit` is an error (E0204). Discard on purpose with `let _ = expr;`.
@@ -310,12 +312,19 @@ All functions are called as `module.name(args)`. Functions with no permission co
 | `str.slice(s, from, to)` | `Str, Int, Int -> Option<Str>` | | |
 | `int.to_str(n)` | `Int -> Str` | | |
 | `int.parse(s)` | `Str -> Result<Int, Error>` | | |
+| `dec.parse(s)` | `Str -> Result<Dec, Error>` | | |
+| `dec.to_str(d)` | `Dec -> Str` | | |
+| `dec.from_int(n)` | `Int -> Dec` | | |
+| `dec.to_int(d)` | `Dec -> Int`, dropping the decimals (rounds toward zero) | | |
+| `dec.round(d, places)` | `Dec, Int -> Dec` | | |
+| `dec.div(a, b, places)` | `Dec, Dec, Int -> Dec` | | |
+| `dec.abs(d)` | `Dec -> Dec` | | |
 | `list.len(xs)` | `List<T> -> Int` | | |
 | `list.get(xs, i)` | `List<T>, Int -> Option<T>` | | |
 | `list.push(xs, x)` | `List<T>, T -> List<T>` | | |
 | `list.concat(a, b)` | `List<T>, List<T> -> List<T>` | | |
 | `list.range(from, to)` | `Int, Int -> List<Int>`, half-open | | |
-| `list.sort(xs)` | `List<T> -> List<T>`, where `T` is `Int` or `Str` | | |
+| `list.sort(xs)` | `List<T> -> List<T>`, where `T` is `Int`, `Str` or `Dec` | | |
 | `list.reverse(xs)` | `List<T> -> List<T>` | | |
 | `map.empty()` | `-> Map<K, V>` | | |
 | `map.get(m, k)` | `Map<K, V>, K -> Option<V>` | | |
@@ -363,6 +372,10 @@ The library deliberately leaves out: symlink creation, hard links, rename, chmod
 - **`str.upper` and `str.lower`** map each character independently with the Unicode default case mapping, so one character can become several (`ß` becomes `SS`). There is no context-sensitive rule such as final sigma.
 - **`str.split`** with an empty separator splits between every character and includes an empty string at both ends.
 - **`list.sort` and `map.keys`** order strings bytewise.
+- **Decimal places.** `a + b` and `a - b` have as many places as the operand with more. `a * b` has the sum of the operands' places; if that is more than 18, the product is rounded to 18.
+- **Decimal rounding** is half away from zero: `2.5` rounds to `3` and `-2.5` to `-3`. `dec.round(d, places)` gives exactly `places` places, adding zeros if needed, so `dec.round(12.0, 2)` is `12.00`. `dec.div(a, b, places)` gives the quotient rounded to exactly `places` places. `places` must be from 0 to 18.
+- **`dec.to_str`** writes plain notation with the value's places and no exponent, such as `-0.50`. Zero has no sign.
+- **`dec.parse`** accepts an optional `+` or `-`, digits with at most one `.` and at least one digit (`.5` and `5.` are allowed), and an optional exponent such as `e3` or `E-2`. There must be no spaces or thousands separators. The places are those written, adjusted by the exponent: `2.5E-3` is `0.0025` and `1.000e2` is `100.0`. It fails with `BadInput("invalid decimal: <s>")` for anything else, or when the value would need more than 18 places or 38 digits.
 
 ## 7. Runtime enforcement
 
@@ -454,6 +467,8 @@ The defaults are below, and the runtime can change them. Exceeding a limit traps
 A trap ends the program immediately with exit code 2 and a message on stderr. Traps cannot be caught; Kavach has no exceptions. The causes are:
 
 - integer overflow in `+ - *`, and `-` applied to `i64::MIN`;
+- a `Dec` result with more than 38 digits (`decimal overflow`), and `dec.to_int` of a value outside the `Int` range;
+- `dec.div` by zero, and `dec.round` or `dec.div` with places outside 0 to 18;
 - division or remainder by zero, and `i64::MIN / -1` (`i64::MIN % -1` is 0);
 - `random.int(lo, hi)` with `lo > hi`;
 - a host function given a malformed value, which only a hand-written module can do;

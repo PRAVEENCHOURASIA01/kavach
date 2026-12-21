@@ -280,6 +280,7 @@ pub struct Pattern {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExprKind {
     Int(i64),
+    Dec(String),
     Str(String),
     Bool(bool),
     Unit,

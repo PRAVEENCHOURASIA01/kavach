@@ -6,6 +6,7 @@ pub enum Tok {
     Ident(String),
     TypeIdent(String),
     Int(i64),
+    Dec(String),
     Str(String),
     Underscore,
     Fn,
@@ -64,6 +65,7 @@ impl Tok {
         match self {
             Tok::Ident(s) | Tok::TypeIdent(s) => format!("identifier `{s}`"),
             Tok::Int(n) => format!("integer `{n}`"),
+            Tok::Dec(d) => format!("decimal `{d}`"),
             Tok::Str(_) => "string literal".to_string(),
             Tok::Eof => "end of file".to_string(),
             other => format!("`{}`", other.text()),
@@ -121,7 +123,12 @@ impl Tok {
             Tok::Star => "*",
             Tok::Slash => "/",
             Tok::Percent => "%",
-            Tok::Ident(_) | Tok::TypeIdent(_) | Tok::Int(_) | Tok::Str(_) | Tok::Eof => "",
+            Tok::Ident(_)
+            | Tok::TypeIdent(_)
+            | Tok::Int(_)
+            | Tok::Dec(_)
+            | Tok::Str(_)
+            | Tok::Eof => "",
         }
     }
 }
@@ -281,6 +288,22 @@ pub fn lex(source: &str) -> Lexed {
         if c.is_ascii_digit() {
             while i < bytes.len() && bytes[i].is_ascii_alphanumeric() {
                 i += 1;
+            }
+            if i + 1 < bytes.len() && bytes[i] == b'.' && bytes[i + 1].is_ascii_digit() {
+                i += 1;
+                while i < bytes.len() && bytes[i].is_ascii_alphanumeric() {
+                    i += 1;
+                }
+                let text = &source[start..i];
+                let span = Span::new(start, i);
+                if let Err(msg) = check_decimal(text) {
+                    diagnostics.push(Diagnostic::new(Code::E0104, span, msg));
+                }
+                tokens.push(Token {
+                    tok: Tok::Dec(text.to_string()),
+                    span,
+                });
+                continue;
             }
             let text = &source[start..i];
             let span = Span::new(start, i);
@@ -561,4 +584,59 @@ pub fn lex(source: &str) -> Lexed {
 
 fn is_ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
+}
+
+pub const DEC_MAX_SCALE: usize = 18;
+pub const DEC_MAX_DIGITS: usize = 38;
+
+pub fn decimal_parts(text: &str) -> Option<(i128, u32)> {
+    let (whole, frac) = text.split_once('.')?;
+    if whole.is_empty() || frac.is_empty() || frac.len() > DEC_MAX_SCALE {
+        return None;
+    }
+    if !whole
+        .bytes()
+        .chain(frac.bytes())
+        .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let digits = format!("{whole}{frac}");
+    let significant = digits.trim_start_matches('0');
+    if significant.len() > DEC_MAX_DIGITS {
+        return None;
+    }
+    let m = if significant.is_empty() {
+        0
+    } else {
+        significant.parse::<i128>().ok()?
+    };
+    Some((m, frac.len() as u32))
+}
+
+fn check_decimal(text: &str) -> Result<(), String> {
+    let (whole, frac) = text.split_once('.').unwrap_or((text, ""));
+    if !whole
+        .bytes()
+        .chain(frac.bytes())
+        .all(|b| b.is_ascii_digit())
+    {
+        return Err(format!(
+            "`{text}` is not a valid decimal: only digits and one `.` are allowed"
+        ));
+    }
+    if whole.len() > 1 && whole.starts_with('0') {
+        return Err(format!("decimal `{text}` has a leading zero"));
+    }
+    if frac.len() > DEC_MAX_SCALE {
+        return Err(format!(
+            "decimal `{text}` has more than {DEC_MAX_SCALE} decimal places"
+        ));
+    }
+    if decimal_parts(text).is_none() {
+        return Err(format!(
+            "decimal `{text}` has more than {DEC_MAX_DIGITS} digits"
+        ));
+    }
+    Ok(())
 }

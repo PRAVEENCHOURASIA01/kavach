@@ -365,6 +365,7 @@ impl<'a> Formatter<'a> {
     fn expr(&mut self, e: &Expr) -> Doc {
         match &e.kind {
             ExprKind::Int(n) => text(n.to_string()),
+            ExprKind::Dec(d) => text(d.clone()),
             ExprKind::Str(s) => text(quote(s)),
             ExprKind::Bool(b) => text(b.to_string()),
             ExprKind::Unit => text("()"),

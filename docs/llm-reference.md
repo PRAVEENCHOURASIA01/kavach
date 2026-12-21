@@ -44,7 +44,7 @@ fn main() -> Unit needs stdout {
 
 - Names: `lower_snake` for functions, variables, constants, fields; `UpperCamel` for types and variants.
 - **No operator precedence.** One expression may repeat only `+`, `*`, `++`, `and` or `or`. Mixing operators needs parentheses: `(a * b) + c`, `(x > 0) and (x < 10)`, `(a - b) - c`.
-- `and`, `or`, `not` (never `&&`, `||`, `!`). `++` joins strings. `+` is only for `Int`.
+- `and`, `or`, `not` (never `&&`, `||`, `!`). `++` joins strings. `+ - *` need two `Int` or two `Dec` values.
 - `let` is immutable; `var` can be reassigned with `x = e;`. No `+=`, no `mut`.
 - Every statement ends with `;`. The last expression of a block without `;` is its value.
 - `if` and `match` are expressions. `if` without `else` must be `Unit`.
@@ -59,11 +59,11 @@ fn main() -> Unit needs stdout {
 
 ## Types
 
-`Int` (64-bit, overflow traps), `Bool`, `Str`, `Unit` (value `()`), `List<T>`, `Map<K, V>` (K is `Int` or `Str`, keys sorted), `Option<T>` (`Some(x)`, `None`), `Result<T, E>` (`Ok(x)`, `Err(e)`), `HttpResponse` (fields `status: Int`, `body: Str`).
+`Int` (64-bit, overflow traps), `Dec` (exact decimal such as `12.50`; use it for money and anything with a decimal point), `Bool`, `Str`, `Unit` (value `()`), `List<T>`, `Map<K, V>` (K is `Int` or `Str`, keys sorted), `Option<T>` (`Some(x)`, `None`), `Result<T, E>` (`Ok(x)`, `Err(e)`), `HttpResponse` (fields `status: Int`, `body: Str`).
 
 The built-in `Error` is `NotFound(Str) | Denied(Str) | IoError(Str) | NetError(Str) | BadInput(Str)`.
 
-`==` and `!=` work on `Int`, `Bool`, `Str`. `<`, `<=`, `>`, `>=` only on `Int`. No implicit conversions: use `int.to_str(n)` and `int.parse(s)`.
+`==` and `!=` work on `Int`, `Bool`, `Str`, `Dec`. `<`, `<=`, `>`, `>=` only on `Int` and `Dec`. No implicit conversions: use `int.to_str(n)`, `int.parse(s)`, `dec.from_int(n)`, `dec.parse(s)` and `dec.to_str(d)`. A `Dec` keeps its places: `dec.to_str(1.50)` is `"1.50"`. There is no `/` on `Dec`: write `dec.div(a, b, places)`.
 
 ## Errors and `?`
 
@@ -126,7 +126,8 @@ Pure (no permission):
 - `str.split(s, sep) -> List<Str>`, `str.lines(s) -> List<Str>`, `str.words(s) -> List<Str>`, `str.join(xs, sep) -> Str`
 - `str.trim(s)`, `str.upper(s)`, `str.lower(s)`, `str.slice(s, from, to) -> Option<Str>`
 - `int.to_str(n) -> Str`, `int.parse(s) -> Result<Int, Error>`
-- `list.len(xs)`, `list.get(xs, i) -> Option<T>`, `list.push(xs, x) -> List<T>` (returns a new list), `list.concat(a, b)`, `list.range(from, to)` (excludes `to`), `list.sort(xs)` (Int or Str), `list.reverse(xs)`
+- `dec.parse(s) -> Result<Dec, Error>` (accepts `12.50`, `-3`, `1e3`; no spaces), `dec.to_str(d) -> Str`, `dec.from_int(n) -> Dec`, `dec.to_int(d) -> Int` (drops the decimals), `dec.round(d, places) -> Dec` (half away from zero), `dec.div(a, b, places) -> Dec`, `dec.abs(d)`
+- `list.len(xs)`, `list.get(xs, i) -> Option<T>`, `list.push(xs, x) -> List<T>` (returns a new list), `list.concat(a, b)`, `list.range(from, to)` (excludes `to`), `list.sort(xs)` (Int, Str or Dec), `list.reverse(xs)`
 - `map.empty()`, `map.get(m, k) -> Option<V>`, `map.set(m, k, v) -> Map` (returns a new map), `map.has(m, k) -> Bool`, `map.remove(m, k)`, `map.keys(m) -> List<K>`
 
 Lists and maps are immutable: write `xs = list.push(xs, x);` with `var xs`.
@@ -145,6 +146,14 @@ With permissions:
 ## Common patterns
 
 ```kavach
+fn total(amounts: List<Str>) -> Result<Dec, Error> {
+    var sum = 0.00;
+    for a in amounts {
+        sum = sum + dec.parse(str.trim(a))?;
+    }
+    Ok(sum)
+}
+
 fn word_counts(text: Str) -> Map<Str, Int> {
     var counts: Map<Str, Int> = map.empty();
     for w in str.words(str.lower(text)) {

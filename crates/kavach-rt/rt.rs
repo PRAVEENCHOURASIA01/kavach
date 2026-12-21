@@ -15,6 +15,9 @@ unsafe extern "C" {
 }
 
 pub const TRAP_OVERFLOW: i64 = 1;
+pub const TRAP_DIVIDE_BY_ZERO: i64 = 2;
+pub const TRAP_DECIMAL_OVERFLOW: i64 = 7;
+pub const TRAP_DECIMAL_PLACES: i64 = 8;
 pub const TRAP_OUT_OF_MEMORY: i64 = 4;
 pub const TRAP_BAD_VALUE: i64 = 5;
 
@@ -434,10 +437,10 @@ fn copy_list(xs: i64) -> i64 {
 }
 
 fn compare(kind: i64, a: i64, b2: i64) -> Ordering {
-    if kind == 1 {
-        bytes(a).cmp(bytes(b2))
-    } else {
-        a.cmp(&b2)
+    match kind {
+        1 => bytes(a).cmp(bytes(b2)),
+        2 => dec_order(dec_of(a), dec_of(b2)),
+        _ => a.cmp(&b2),
     }
 }
 
@@ -619,3 +622,306 @@ fn collect_keys(n: i64, mut xs: i64) -> i64 {
 pub extern "C" fn map_keys(m: i64) -> i64 {
     collect_keys(m, list_new(0))
 }
+
+const DEC_MAX_SCALE: u32 = 18;
+const DEC_MAX_DIGITS: usize = 38;
+const DEC_LIMIT: i128 = 100_000_000_000_000_000_000_000_000_000_000_000_000;
+
+fn pow10(n: u32) -> i128 {
+    10i128.pow(n)
+}
+
+fn mk_dec(m: i128, s: u32) -> i64 {
+    if m >= DEC_LIMIT || m <= -DEC_LIMIT {
+        trap(TRAP_DECIMAL_OVERFLOW)
+    }
+    obj(&[m as i64, (m >> 64) as i64, s as i64])
+}
+
+fn join_i128(lo: i64, hi: i64) -> i128 {
+    (((hi as u64 as u128) << 64) | (lo as u64 as u128)) as i128
+}
+
+fn dec_of(p: i64) -> (i128, u32) {
+    let m = join_i128(word(p, 0), word(p, 1));
+    let s = word(p, 2);
+    if !(0..=DEC_MAX_SCALE as i64).contains(&s) || m >= DEC_LIMIT || m <= -DEC_LIMIT {
+        trap(TRAP_BAD_VALUE)
+    }
+    (m, s as u32)
+}
+
+fn dec_scale_up(m: i128, by: u32) -> i128 {
+    match m.checked_mul(pow10(by)) {
+        Some(v) => v,
+        None => trap(TRAP_DECIMAL_OVERFLOW),
+    }
+}
+
+fn div_half_away(n: i128, d: i128) -> i128 {
+    let q = match n.checked_div(d) {
+        Some(q) => q,
+        None => trap(TRAP_DECIMAL_OVERFLOW),
+    };
+    let r = (n % d).unsigned_abs();
+    let da = d.unsigned_abs();
+    if r != 0 && r >= da - r {
+        if (n < 0) != (d < 0) { q - 1 } else { q + 1 }
+    } else {
+        q
+    }
+}
+
+fn dec_places(places: i64) -> u32 {
+    if !(0..=DEC_MAX_SCALE as i64).contains(&places) {
+        trap(TRAP_DECIMAL_PLACES)
+    }
+    places as u32
+}
+
+fn dec_order(a: (i128, u32), b2: (i128, u32)) -> Ordering {
+    let ((ma, sa), (mb, sb)) = (a, b2);
+    if ma.signum() != mb.signum() {
+        return ma.signum().cmp(&mb.signum());
+    }
+    let (ia, ib) = (ma / pow10(sa), mb / pow10(sb));
+    if ia != ib {
+        return ia.cmp(&ib);
+    }
+    let fa = (ma % pow10(sa)) * pow10(DEC_MAX_SCALE - sa);
+    let fb = (mb % pow10(sb)) * pow10(DEC_MAX_SCALE - sb);
+    fa.cmp(&fb)
+}
+
+fn dec_align(a: i64, b2: i64) -> (i128, i128, u32) {
+    let ((ma, sa), (mb, sb)) = (dec_of(a), dec_of(b2));
+    let s = if sa > sb { sa } else { sb };
+    (dec_scale_up(ma, s - sa), dec_scale_up(mb, s - sb), s)
+}
+
+fn dec_checked(v: Option<i128>) -> i128 {
+    match v {
+        Some(v) => v,
+        None => trap(TRAP_DECIMAL_OVERFLOW),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dec_new(lo: i64, hi: i64, scale: i64) -> i64 {
+    if !(0..=DEC_MAX_SCALE as i64).contains(&scale) {
+        trap(TRAP_BAD_VALUE)
+    }
+    mk_dec(join_i128(lo, hi), scale as u32)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dec_add(a: i64, b2: i64) -> i64 {
+    let (x, y, s) = dec_align(a, b2);
+    mk_dec(dec_checked(x.checked_add(y)), s)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dec_sub(a: i64, b2: i64) -> i64 {
+    let (x, y, s) = dec_align(a, b2);
+    mk_dec(dec_checked(x.checked_sub(y)), s)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dec_mul(a: i64, b2: i64) -> i64 {
+    let ((ma, sa), (mb, sb)) = (dec_of(a), dec_of(b2));
+    let p = dec_checked(ma.checked_mul(mb));
+    let s = sa + sb;
+    if s > DEC_MAX_SCALE {
+        mk_dec(div_half_away(p, pow10(s - DEC_MAX_SCALE)), DEC_MAX_SCALE)
+    } else {
+        mk_dec(p, s)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dec_neg(a: i64) -> i64 {
+    let (m, s) = dec_of(a);
+    mk_dec(-m, s)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dec_abs(a: i64) -> i64 {
+    let (m, s) = dec_of(a);
+    mk_dec(m.abs(), s)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dec_cmp(a: i64, b2: i64) -> i64 {
+    match dec_order(dec_of(a), dec_of(b2)) {
+        Ordering::Less => -1,
+        Ordering::Equal => 0,
+        Ordering::Greater => 1,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dec_from_int(n: i64) -> i64 {
+    mk_dec(n as i128, 0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dec_to_int(a: i64) -> i64 {
+    let (m, s) = dec_of(a);
+    let q = m / pow10(s);
+    if q > i64::MAX as i128 || q < i64::MIN as i128 {
+        trap(TRAP_OVERFLOW)
+    }
+    q as i64
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dec_round(a: i64, places: i64) -> i64 {
+    let p = dec_places(places);
+    let (m, s) = dec_of(a);
+    if p >= s {
+        mk_dec(dec_scale_up(m, p - s), p)
+    } else {
+        mk_dec(div_half_away(m, pow10(s - p)), p)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dec_div(a: i64, b2: i64, places: i64) -> i64 {
+    let p = dec_places(places);
+    let ((ma, sa), (mb, sb)) = (dec_of(a), dec_of(b2));
+    if mb == 0 {
+        trap(TRAP_DIVIDE_BY_ZERO)
+    }
+    let k = sb as i64 + p as i64 - sa as i64;
+    let (n, d) = if k >= 0 {
+        (dec_scale_up(ma, k as u32), mb)
+    } else {
+        (ma, dec_scale_up(mb, (-k) as u32))
+    };
+    mk_dec(div_half_away(n, d), p)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dec_to_str(a: i64) -> i64 {
+    let (m, s) = dec_of(a);
+    let mut digits = [0u8; 40];
+    let mut n = m.unsigned_abs();
+    let mut len = 0;
+    loop {
+        digits[len] = b'0' + (n % 10) as u8;
+        n /= 10;
+        len += 1;
+        if n == 0 {
+            break;
+        }
+    }
+    while len < s as usize + 1 {
+        digits[len] = b'0';
+        len += 1;
+    }
+    let mut out = StrBuilder::new(len + 2);
+    if m < 0 {
+        out.push(b"-");
+    }
+    for i in (0..len).rev() {
+        if s > 0 && i + 1 == s as usize {
+            out.push(b".");
+        }
+        out.push(&digits[i..i + 1]);
+    }
+    out.finish()
+}
+
+fn parse_decimal(t: &[u8]) -> Option<(i128, u32)> {
+    let mut i = 0;
+    let neg = match t.first() {
+        Some(b'-') => {
+            i = 1;
+            true
+        }
+        Some(b'+') => {
+            i = 1;
+            false
+        }
+        _ => false,
+    };
+    let (mut m, mut digits, mut scale) = (0i128, 0usize, 0i64);
+    let (mut any, mut dot) = (false, false);
+    while i < t.len() {
+        match t[i] {
+            c @ b'0'..=b'9' => {
+                any = true;
+                if m != 0 || c != b'0' {
+                    digits += 1;
+                }
+                if digits > DEC_MAX_DIGITS {
+                    return None;
+                }
+                m = m * 10 + (c - b'0') as i128;
+                if dot {
+                    scale += 1;
+                }
+            }
+            b'.' if !dot => dot = true,
+            _ => break,
+        }
+        i += 1;
+    }
+    if !any {
+        return None;
+    }
+    if i < t.len() {
+        if t[i] != b'e' && t[i] != b'E' {
+            return None;
+        }
+        i += 1;
+        let eneg = match t.get(i) {
+            Some(b'-') => {
+                i += 1;
+                true
+            }
+            Some(b'+') => {
+                i += 1;
+                false
+            }
+            _ => false,
+        };
+        let (mut e, mut edigits) = (0i64, false);
+        while i < t.len() && t[i].is_ascii_digit() {
+            e = (e * 10 + (t[i] - b'0') as i64).min(100_000);
+            edigits = true;
+            i += 1;
+        }
+        if !edigits || i != t.len() {
+            return None;
+        }
+        scale = if eneg { scale + e } else { scale - e };
+    }
+    if m == 0 {
+        return Some((0, scale.clamp(0, DEC_MAX_SCALE as i64) as u32));
+    }
+    if scale < 0 {
+        let up = -scale;
+        if digits as i64 + up > DEC_MAX_DIGITS as i64 {
+            return None;
+        }
+        m *= pow10(up as u32);
+        scale = 0;
+    }
+    if scale > DEC_MAX_SCALE as i64 {
+        return None;
+    }
+    Some((if neg { -m } else { m }, scale as u32))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dec_parse(s: i64) -> i64 {
+    match parse_decimal(bytes(s)) {
+        Some((m, sc)) => obj(&[0, mk_dec(m, sc)]),
+        None => {
+            let msg = new_str(&[b"invalid decimal: ", bytes(s)]);
+            obj(&[1, obj(&[4, msg])])
+        }
+    }
+}
+
