@@ -11,13 +11,18 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     if let Ok(u) = parse_url(s) {
+        let scheme = if u.tls { "https://" } else { "http://" };
+        assert!(s.starts_with(scheme), "{s:?}");
         assert!(check_host(&u.host).is_ok(), "{s:?}");
         assert!(u.port >= 1);
         assert!(u.path_and_query.starts_with('/'));
         assert!(!s.contains('#') && !s.contains('\\') && !s.contains(' '), "{s:?}");
-        let authority = s[7..].split(['/', '?']).next().unwrap();
+        let authority = s[scheme.len()..].split(['/', '?']).next().unwrap();
         assert!(!authority.contains('@'), "{s:?}");
-        let again = parse_url(&format!("http://{}:{}{}", u.host, u.port, u.path_and_query));
+        if !authority.contains(':') {
+            assert_eq!(u.port, if u.tls { 443 } else { 80 }, "{s:?}");
+        }
+        let again = parse_url(&format!("{scheme}{}:{}{}", u.host, u.port, u.path_and_query));
         assert_eq!(again.as_ref(), Ok(&u), "{s:?}");
     }
     if let Ok(n) = normalize_path(s) {

@@ -18,6 +18,8 @@ else
     cp "$f" "$corpus/seed-$(basename "$(dirname "$f")").toml"
   done
   printf '%s' "http://api.example.com:8080/a?b=c" > "$corpus/seed-url"
+  printf '%s' "https://api.example.com/v1?x=1" > "$corpus/seed-url-https"
+  printf '%s' "https://a?" > "$corpus/seed-url-https-query"
   printf '%s' "./data/../x/./y" > "$corpus/seed-path"
 fi
 
