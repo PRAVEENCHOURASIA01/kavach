@@ -604,7 +604,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "kavach-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kavach-check",
  "kavach-perm",
@@ -614,7 +614,7 @@ dependencies = [
 
 [[package]]
 name = "kavach-check"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kavach-perm",
  "kavach-syntax",
@@ -625,7 +625,7 @@ dependencies = [
 
 [[package]]
 name = "kavach-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kavach-check",
  "kavach-codegen",
@@ -636,7 +636,7 @@ dependencies = [
 
 [[package]]
 name = "kavach-codegen"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kavach-check",
  "kavach-perm",
@@ -647,7 +647,7 @@ dependencies = [
 
 [[package]]
 name = "kavach-interp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kavach-check",
  "kavach-codegen",
@@ -658,7 +658,7 @@ dependencies = [
 
 [[package]]
 name = "kavach-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kavach-check",
  "kavach-codegen",
@@ -670,7 +670,7 @@ dependencies = [
 
 [[package]]
 name = "kavach-perm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proptest",
  "toml",
@@ -678,7 +678,7 @@ dependencies = [
 
 [[package]]
 name = "kavach-run"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
@@ -693,7 +693,7 @@ dependencies = [
 
 [[package]]
 name = "kavach-syntax"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proptest",
 ]

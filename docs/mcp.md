@@ -4,19 +4,12 @@
 
 ## Setup
 
-Build it from the repository root:
-
-```
-rustup target add wasm32-unknown-unknown
-cargo build --release
-```
-
-Then register `~/.cache/kavach/target/release/kavach-mcp` with your client.
+Install the binaries as the [README](../README.md#use-it-with-your-ai-assistant) describes: prebuilt for macOS on Apple Silicon, or built from source. The examples below assume they are in `~/.local/bin`. If you built from source, they are in `~/.cache/kavach/target/release`.
 
 **Claude Code:**
 
 ```
-claude mcp add kavach -- ~/.cache/kavach/target/release/kavach-mcp --root ~/kavach-work
+claude mcp add kavach -- ~/.local/bin/kavach-mcp --root ~/kavach-work
 ```
 
 **Claude Desktop** (`claude_desktop_config.json`, absolute paths):
@@ -25,7 +18,7 @@ claude mcp add kavach -- ~/.cache/kavach/target/release/kavach-mcp --root ~/kava
 {
   "mcpServers": {
     "kavach": {
-      "command": "/Users/you/.cache/kavach/target/release/kavach-mcp",
+      "command": "/Users/you/.local/bin/kavach-mcp",
       "args": ["--root", "/Users/you/kavach-work"]
     }
   }
@@ -67,7 +60,7 @@ Each tool takes an optional `project` folder; the default is `--root`.
   - `kavach approve <folder>` shows the folder's permissions and asks you to confirm.
   - `kavach grant <folder> 'fs.read("./data")' ...` adds permissions to `kavach.toml` and approves the result.
 
-  Both commands refuse to run unless a person is at a terminal.
+  Both commands refuse to run unless a person is at a terminal. The assistant's message names the `kavach` binary installed next to `kavach-mcp` by its full path, so the command works even if `kavach` isn't on your PATH.
 
 **Requests show context.** A permission request shows the new permissions and those already granted. It also shows the assistant's one-line reason, labelled as written by the AI, with line breaks removed so it can't fake the prompt's layout.
 

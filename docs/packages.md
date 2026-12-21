@@ -28,7 +28,7 @@ A package's functions keep their `needs` clauses after linking. A caller must st
 - the package's ceiling,
 - the `needs` clause of every function on the path.
 
-## Limits in v0.1
+## Limits
 
 - Packages hold functions only (no structs, enums, aliases or constants).
 - Packages can't have dependencies of their own.

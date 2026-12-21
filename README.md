@@ -20,7 +20,15 @@ Kavach is a small programming language and sandboxed runtime built for code that
 
 The assistant can't approve anything itself. Approvals are pinned to the exact `kavach.toml`, so if anything else edits that file, nothing runs until you approve again.
 
-**Setup.** These MCP features are on `main` and not yet in a release, so build from source. You need Rust from [rustup](https://rustup.rs).
+**Setup on a Mac with Apple Silicon.** Download the prebuilt binaries from the [v0.2.0 release](https://github.com/PRAVEENCHOURASIA01/kavach/releases/tag/v0.2.0). The release page also shows how to verify the SHA-256 checksum.
+
+```
+curl -LO https://github.com/PRAVEENCHOURASIA01/kavach/releases/download/v0.2.0/kavach-v0.2.0-aarch64-apple-darwin.tar.gz
+tar -xzf kavach-v0.2.0-aarch64-apple-darwin.tar.gz
+mkdir -p ~/.local/bin && cp kavach-v0.2.0-aarch64-apple-darwin/kavach* ~/.local/bin/
+```
+
+**On other systems, build from source.** You need Rust from [rustup](https://rustup.rs). The binaries end up in `~/.cache/kavach/target/release/`, set by `.cargo/config.toml`. Use that folder wherever these steps say `~/.local/bin`.
 
 ```
 git clone https://github.com/PRAVEENCHOURASIA01/kavach && cd kavach
@@ -31,7 +39,7 @@ cargo build --release
 Then register the server. For Claude Code:
 
 ```
-claude mcp add kavach -- ~/.cache/kavach/target/release/kavach-mcp --root ~/kavach-work
+claude mcp add kavach -- ~/.local/bin/kavach-mcp --root ~/kavach-work
 ```
 
 For Claude Desktop, add it to `claude_desktop_config.json`, using absolute paths:
@@ -40,7 +48,7 @@ For Claude Desktop, add it to `claude_desktop_config.json`, using absolute paths
 {
   "mcpServers": {
     "kavach": {
-      "command": "/Users/you/.cache/kavach/target/release/kavach-mcp",
+      "command": "/Users/you/.local/bin/kavach-mcp",
       "args": ["--root", "/Users/you/kavach-work"]
     }
   }
@@ -51,15 +59,11 @@ For Claude Desktop, add it to `claude_desktop_config.json`, using absolute paths
 
 ## Try the language (about 5 minutes)
 
-**Prebuilt binaries.** The [v0.1.0 release](https://github.com/PRAVEENCHOURASIA01/kavach/releases/tag/v0.1.0) has `kavach`, `kavach-agent` and `kavach-mcp` for macOS 11 or later on Apple Silicon, with a SHA-256 checksum and download steps. Its `kavach-mcp` is the older version, without approvals.
-
-- To use them, skip the build and set `k` to the extracted `kavach`.
-- You still need the clone for the examples.
-
-**From source.** Build as above. Build output goes to `~/.cache/kavach`, set by `.cargo/config.toml`.
+The examples are in the repository, so clone it if you haven't. Then point `k` at the `kavach` binary, installed as described above:
 
 ```
-k=~/.cache/kavach/target/release/kavach
+git clone https://github.com/PRAVEENCHOURASIA01/kavach && cd kavach
+k=~/.local/bin/kavach        # or ~/.cache/kavach/target/release/kavach if you built from source
 $k check examples/accept/04-word-count/main.kv
 $k run examples/accept/04-word-count/main.kv
 $k check examples/reject/01-undeclared-fs/main.kv     # rejected: reads a file but declares only stdout
@@ -69,7 +73,7 @@ $k explain E0301
 Optional: let a local model write programs. This needs [Ollama](https://ollama.com) and `ollama pull qwen2.5-coder:7b`.
 
 ```
-~/.cache/kavach/target/release/kavach-agent solve --model ollama:qwen2.5-coder:7b \
+~/.local/bin/kavach-agent solve --model ollama:qwen2.5-coder:7b \
   --task tasks/line-stats/task.md --manifest tasks/line-stats/kavach.toml
 ```
 
