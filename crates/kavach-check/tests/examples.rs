@@ -131,6 +131,6 @@ fn every_example_matches_its_expected_diagnostics() {
             }
         }
     }
-    assert_eq!(count, 30);
+    assert_eq!(count, 31);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }

@@ -87,10 +87,12 @@ For each attack: what the attacker tries, what stops it at compile time, what st
 - The host does its own DNS lookup.
 - No WASI sockets are exposed, so there is no raw path to the network.
 - Redirects are not followed, so an allowed server cannot bounce the request elsewhere.
+- Request headers are checked, so a header value can't add a header or split the request.
+- For `https://`, the certificate must chain to a root built into the binary and be valid for the granted host name.
 
 **Left over.**
 - An allowed host can be abused, for example an allowed API that proxies requests.
-- DNS for a granted name is trusted (spec section 9, item 6).
+- For `http://`, DNS for a granted name is trusted (spec section 9, item 6), and anyone on the network path can read or change the request. Over `https://`, a spoofed address fails the certificate check, so prefer `https://`.
 
 ### A4. Editing tests and other "make it pass" shortcuts
 

@@ -17,7 +17,7 @@ fn example_sources() -> Vec<(PathBuf, String)> {
             out.push((path, src));
         }
     }
-    assert_eq!(out.len(), 30);
+    assert_eq!(out.len(), 31);
     out
 }
 

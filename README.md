@@ -12,7 +12,7 @@ Kavach is a small programming language and sandboxed runtime built for code that
 
 ## Use it with your AI assistant
 
-`kavach-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server. Connect it to an assistant that supports MCP, such as Claude Code or Claude Desktop, and ask for jobs on your files, such as "count the lines that mention ERROR in `logs/app.log`" or "which words appear most often in `notes.txt`?".
+`kavach-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server. Connect it to an assistant that supports MCP, such as Claude Code or Claude Desktop, and ask for jobs on your files and APIs, such as "count the lines that mention ERROR in `logs/app.log`", "total `invoices.csv` by customer and list what is overdue", or "fetch the open tickets from our API and save them as CSV".
 
 1. The assistant learns Kavach from the server, writes a program and checks it.
 2. If the program needs something you haven't granted, the checker names the exact permission. The assistant then asks you, and you approve or decline. You answer in your client's own prompt if it supports MCP elicitation, or with `kavach grant` in a terminal.
@@ -66,6 +66,7 @@ git clone https://github.com/PRAVEENCHOURASIA01/kavach && cd kavach
 k=~/.local/bin/kavach        # or ~/.cache/kavach/target/release/kavach if you built from source
 $k check examples/accept/04-word-count/main.kv
 $k run examples/accept/04-word-count/main.kv
+$k run examples/accept/16-invoice-report/main.kv     # CSV in; exact totals, dates and JSON out
 $k check examples/reject/01-undeclared-fs/main.kv     # rejected: reads a file but declares only stdout
 $k explain E0301
 ```
@@ -106,9 +107,9 @@ fn main() -> Result<Unit, Error> needs fs.read("./data"), stdout {
 - **Permissions are part of a function's type.** `count` is pure; `main` needs `fs.read("./data")` and `stdout`.
   - Calling a function means your own `needs` clause must cover what it needs.
   - A literal path outside the grant, or a `needs` clause the manifest doesn't grant, is a compile error (E0301, E0305, E0307, E0308) that names the exact `kavach.toml` line to add.
-- **Effects only through permission-checked modules:** `fs`, `net` (plain HTTP), `env`, `clock`, `random`, `stdin`, `stdout`.
-- **Pure modules:** `str`, `list`, `map`, `int`.
-- **Deliberately small.** Values are `Int`, `Bool`, `Str`, lists, maps, structs, enums, `Option` and `Result` with `?`. There are no closures, user generics, macros, or operator precedence (mixed operators need parentheses).
+- **Effects only through permission-checked modules:** `fs`, `net` (HTTP and HTTPS, with headers), `env`, `clock`, `random`, `stdin`, `stdout`.
+- **Pure modules:** `str`, `list`, `map`, `int`, plus `dec` (exact decimals for money), `csv`, `json` and `date`.
+- **Deliberately small.** Values are `Int`, `Dec`, `Bool`, `Str`, `Date`, `Json`, lists, maps, structs, enums, `Option` and `Result` with `?`. There are no closures, user generics, macros, or operator precedence (mixed operators need parentheses).
 - **Errors are values; traps are defined.** Integer overflow, division by zero and out-of-bounds access trap.
 - **Packages:** declared in `[dependencies]` and pinned by SHA-256 in `kavach.lock`. Each package's own manifest is its permission ceiling. See [docs/packages.md](docs/packages.md).
 
@@ -164,7 +165,7 @@ python3 bench/report.py <results.jsonl>
 - **Small models write Kavach less reliably than Python:** 40% against 80% on normal tasks with a 7B model.
 - **Coarse grants are dangerous.** A grant like `fs_read = ["."]` covers secrets such as `.env`, so a grant is only as safe as it is narrow.
 - **Kavach protects you when it is the assistant's way to run code.** If the assistant can also run shell commands or other code without asking you, that path is not protected.
-- **Not yet supported:** decimals, JSON, HTTPS (plain HTTP only) and package registries (local paths only). Many everyday jobs need these; they come next on the [roadmap](docs/roadmap.md).
+- **Not yet supported:** package registries (local paths only), named time zones (times are UTC or a fixed offset), and listening for connections. Redirects are returned, not followed. See the [roadmap](docs/roadmap.md).
 
 More: [roadmap](docs/roadmap.md), [threat model](docs/threat-model.md), [soundness notes](docs/soundness-notes.md), [paper-style report](docs/report.md).
 

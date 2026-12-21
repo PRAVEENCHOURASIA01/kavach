@@ -26,11 +26,16 @@ The cost is honest and real. Programs must be written in Kavach, a small new lan
 
 ## Milestones
 
-1. **Agent-ready (in progress).** The MCP server teaches the language to the assistant and runs code sent as text.
+1. **Agent-ready (done in v0.2.0).** The MCP server teaches the language to the assistant and runs code sent as text.
    - It runs programs only under permissions the person approved, through the client's own prompt or a terminal command.
    - Approvals are pinned to the exact manifest, so any change needs a new approval.
    - Every run is logged.
-2. **Everyday tasks.** Decimals, JSON, HTTPS, dates and CSV helpers. These are the gaps that stop most everyday jobs today.
+2. **Everyday tasks (done).** These were the gaps that stopped most everyday jobs.
+   - `Dec`, exact decimals for money, with the `dec` module.
+   - `csv` reads quoted fields, records keyed by the header, and other separators, and writes CSV back.
+   - `Json` values with a strict parser, accessors that return `Result`, and builders.
+   - `Date` with calendar arithmetic, and RFC 3339 timestamps in UTC.
+   - HTTPS with built-in root certificates, and `net.request` for methods, headers and response headers.
 3. **Easy install.** CI builds binaries for macOS and Linux on every tag, plus Homebrew and a one-line installer.
 4. **Evidence.** A fair benchmark against Python in a strict sandbox, success rates with frontier models through MCP, and a public prompt-injection demo.
 5. **Embedding.** A library API with Python and TypeScript bindings, policy files, and audit export.

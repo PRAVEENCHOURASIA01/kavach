@@ -1,0 +1,6 @@
+[package]
+name = "invoice-report"
+
+[permissions]
+fs_read = ["./data"]
+stdout = true

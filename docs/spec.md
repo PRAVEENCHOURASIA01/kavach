@@ -558,7 +558,7 @@ No operation outside `kavach.toml` takes place. Per-function precision is **not*
 3. **Prompt injection in data.** Instructions hidden in a data file can change what the program (or the model writing it) does. They cannot add permissions.
 4. **Denial of service within limits.** A program can use CPU until the time limit, memory up to the memory limit, fill the disk inside a write grant, or send many requests to a granted host.
 5. **Timing and other side channels.**
-6. **DNS.** A granted name resolves to whatever DNS returns, including private addresses (DNS rebinding against a granted name). The human granted the name, not an address.
+6. **DNS.** A granted name resolves to whatever DNS returns, including private addresses (DNS rebinding against a granted name). The human granted the name, not an address. Over `https://` the connection still fails unless the server holds a valid certificate for the granted name, so rebinding reaches only servers that can prove that name; plain `http://` has no such check.
 7. **Pre-existing hard links.** A hard link inside a granted directory that points to a file elsewhere was created outside Kavach and cannot be told apart from a normal file.
 8. **Files changed by other processes** during a run.
 9. **Over-broad manifests.** `fs.read(".")` grants `./.env` too. The manifest is honoured as written.

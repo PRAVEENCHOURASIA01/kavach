@@ -1,0 +1,44 @@
+// Totals invoices per customer with exact decimals, counts the ones overdue
+// on a given day, and prints the result as JSON.
+fn field(row: Map<Str, Str>, name: Str) -> Result<Str, Error> {
+    match map.get(row, name) {
+        Some(v) => Ok(v),
+        None => Err(BadInput("missing column " ++ name)),
+    }
+}
+
+fn report(text: Str, today: Date) -> Result<Str, Error> {
+    var totals: Map<Str, Dec> = map.empty();
+    var overdue = 0;
+    for row in csv.records(text)? {
+        let customer = field(row, "customer")?;
+        let amount = dec.parse(field(row, "amount")?)?;
+        let before = match map.get(totals, customer) {
+            Some(t) => t,
+            None => 0.00,
+        };
+        totals = map.set(totals, customer, before + amount);
+        if date.parse(field(row, "due")?)? < today {
+            overdue = overdue + 1;
+        }
+    }
+    var by_customer: Map<Str, Json> = map.empty();
+    for c in map.keys(totals) {
+        let t = match map.get(totals, c) {
+            Some(v) => v,
+            None => 0.00,
+        };
+        by_customer = map.set(by_customer, c, json.dec(t));
+    }
+    var doc: Map<Str, Json> = map.empty();
+    doc = map.set(doc, "as_of", json.string(date.to_str(today)));
+    doc = map.set(doc, "overdue", json.int(overdue));
+    doc = map.set(doc, "totals", json.object(by_customer));
+    Ok(json.pretty(json.object(doc)))
+}
+
+fn main() -> Result<Unit, Error> needs fs.read("./data"), stdout {
+    let text = fs.read_text("./data/invoices.csv")?;
+    stdout.println(report(text, date.parse("2024-04-01")?)?);
+    Ok(())
+}

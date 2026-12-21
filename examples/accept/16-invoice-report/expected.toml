@@ -1,0 +1,13 @@
+outcome = "run"
+exit_code = 0
+stdout = """
+{
+  "as_of": "2024-04-01",
+  "overdue": 2,
+  "totals": {
+    "Acme Ltd": 1560.55,
+    "Globex": 99.90,
+    "Initech, Inc.": 45.00
+  }
+}
+"""
