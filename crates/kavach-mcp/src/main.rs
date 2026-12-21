@@ -99,8 +99,24 @@ fn expand_home(p: &str) -> PathBuf {
     }
 }
 
-fn shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
+fn shell_word(s: &str) -> String {
+    let plain = !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+:=@%,".contains(c));
+    if plain {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+fn kavach_command(exe: Option<PathBuf>) -> String {
+    exe.as_deref()
+        .and_then(Path::parent)
+        .map(|d| d.join("kavach"))
+        .filter(|k| k.is_file())
+        .map(|k| shell_word(&k.display().to_string()))
+        .unwrap_or_else(|| "kavach".to_string())
 }
 
 fn cache_dir() -> PathBuf {
@@ -201,6 +217,7 @@ struct Server<R, W> {
     queued: VecDeque<Value>,
     current: Option<Value>,
     next_id: u64,
+    kavach: String,
 }
 
 impl<R: BufRead, W: Write> Server<R, W> {
@@ -456,10 +473,11 @@ impl<R: BufRead, W: Write> Server<R, W> {
         }
         let new_list = describe_list(&new, Some(&p.dir));
         if !self.elicitation {
-            let perms: Vec<String> = new.iter().map(|q| shell_quote(&q.to_string())).collect();
+            let perms: Vec<String> = new.iter().map(|q| shell_word(&q.to_string())).collect();
             return Err(format!(
-                "Not granted yet. This client cannot ask the user directly. Ask the user to run this in a terminal; it shows the permissions and asks them to confirm:\n\n  kavach grant {} {}\n\nThe new permissions would let programs:\n{new_list}",
-                shell_quote(&dir),
+                "Not granted yet. This client cannot ask the user directly. Ask the user to run this in a terminal; it shows the permissions and asks them to confirm:\n\n  {} grant {} {}\n\nThe new permissions would let programs:\n{new_list}",
+                self.kavach,
+                shell_word(&dir),
                 perms.join(" ")
             ));
         }
@@ -505,8 +523,9 @@ impl<R: BufRead, W: Write> Server<R, W> {
         let dir = p.dir.display().to_string();
         if !self.elicitation {
             return Err(format!(
-                "Nothing was run: the user has not approved the permissions in {dir}/kavach.toml. Do not edit kavach.toml. Ask the user to review it and run this in a terminal:\n\n  kavach approve {}\n\nPrograms there would be able to:\n{list}",
-                shell_quote(&dir)
+                "Nothing was run: the user has not approved the permissions in {dir}/kavach.toml. Do not edit kavach.toml. Ask the user to review it and run this in a terminal:\n\n  {} approve {}\n\nPrograms there would be able to:\n{list}",
+                self.kavach,
+                shell_word(&dir)
             ));
         }
         let message = format!(
@@ -648,6 +667,37 @@ fn main() {
         queued: VecDeque::new(),
         current: None,
         next_id: 1,
+        kavach: kavach_command(std::env::current_exe().ok()),
     };
     server.serve();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{kavach_command, shell_word};
+
+    #[test]
+    fn commands_name_the_kavach_binary_beside_the_server() {
+        let d = std::env::temp_dir().join(format!("kavach-mcp-exe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let exe = Some(d.join("kavach-mcp"));
+        assert_eq!(kavach_command(exe.clone()), "kavach");
+        std::fs::write(d.join("kavach"), "").unwrap();
+        assert_eq!(
+            kavach_command(exe),
+            shell_word(&d.join("kavach").display().to_string())
+        );
+        assert_eq!(kavach_command(None), "kavach");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn shell_words_are_quoted_only_when_needed() {
+        assert_eq!(shell_word("/Users/ab/kavach-work"), "/Users/ab/kavach-work");
+        assert_eq!(shell_word("/Users/a b/it's"), "'/Users/a b/it'\\''s'");
+        assert_eq!(shell_word("fs.read(\"./data\")"), "'fs.read(\"./data\")'");
+        assert_eq!(shell_word("x; rm -rf $(pwd)"), "'x; rm -rf $(pwd)'");
+        assert_eq!(shell_word(""), "''");
+    }
 }
