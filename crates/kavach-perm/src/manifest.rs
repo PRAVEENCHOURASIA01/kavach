@@ -201,9 +201,7 @@ fn package(value: &Spanned<DeValue<'_>>, errors: &mut Vec<ManifestError>) -> Opt
             )),
             (other, _) => errors.push(invalid(
                 k.span(),
-                format!(
-                    "unknown key `{other}` in [package]; only `name` is allowed"
-                ),
+                format!("unknown key `{other}` in [package]; only `name` is allowed"),
             )),
         }
     }
