@@ -1,3 +1,6 @@
+use kavach_check::approval::{
+    Ledger, add_grants, describe_list, parse_permission, write_atomically,
+};
 use kavach_check::project::{LOCK_FILE, check_project, parse_lock, read_package, render_lock};
 use kavach_check::{check_file, parse_manifest};
 use kavach_syntax::format::{FormatError, format_source};
@@ -10,6 +13,8 @@ const USAGE: &str = "usage:
   kavach run [--seed <n>] <file.kv>
   kavach explain <code>
   kavach lock [--check] [dir]          (hash dependencies into kavach.lock)
+  kavach approve [dir]                 (review and approve a project's permissions for kavach-mcp)
+  kavach grant <dir> <permission>...   (add permissions such as 'fs.read(\"./data\")' and approve them)
 
 exit codes of `kavach run`: 0 ok, 1 main returned Err, 2 trap, 3 runtime refused to start,
 4 the program does not check, 64 usage error
@@ -290,6 +295,8 @@ fn main() -> ExitCode {
         "build" => build(rest),
         "run" => run(rest),
         "lock" => lock(rest),
+        "approve" => approve(rest),
+        "grant" => grant(rest),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -370,5 +377,155 @@ fn lock(args: &[String]) -> ExitCode {
         eprintln!("kavach: cannot write {}: {e}", lock_path.display());
         return ExitCode::from(1);
     }
+    ExitCode::SUCCESS
+}
+
+fn confirm(question: &str) -> Result<bool, ExitCode> {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
+        eprintln!(
+            "kavach: approving permissions needs a person at a terminal; run this command yourself"
+        );
+        return Err(ExitCode::from(1));
+    }
+    eprint!("{question} [y/N] ");
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|_| ExitCode::from(1))?;
+    Ok(matches!(line.trim(), "y" | "Y" | "yes" | "Yes" | "YES"))
+}
+
+struct Project {
+    dir: std::path::PathBuf,
+    text: String,
+    manifest: kavach_perm::Manifest,
+}
+
+fn load_project(dir: &str) -> Result<Project, ExitCode> {
+    let dir = std::fs::canonicalize(dir).map_err(|e| {
+        eprintln!("kavach: {dir}: {e}");
+        ExitCode::from(1)
+    })?;
+    let name = dir.join("kavach.toml").display().to_string();
+    let text = read(&name)?;
+    let manifest = parse_manifest(&text).map_err(|errs| {
+        for d in &errs {
+            eprint!("{}", d.render(&name, &text));
+            eprintln!();
+        }
+        ExitCode::from(1)
+    })?;
+    Ok(Project {
+        dir,
+        text,
+        manifest,
+    })
+}
+
+fn approve(args: &[String]) -> ExitCode {
+    if args.len() > 1 {
+        eprintln!("{USAGE}");
+        return ExitCode::from(64);
+    }
+    let p = match load_project(args.first().map(|s| s.as_str()).unwrap_or(".")) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    let ledger = Ledger::default_location();
+    eprintln!(
+        "Programs run by kavach-mcp in {} would be able to:\n{}",
+        p.dir.display(),
+        describe_list(&p.manifest.grants, Some(&p.dir))
+    );
+    for d in &p.manifest.dependencies {
+        eprintln!("  using package `{}` from {}", d.name, d.path);
+    }
+    if ledger.is_approved(&p.dir, &p.text) {
+        eprintln!("These permissions are already approved.");
+        return ExitCode::SUCCESS;
+    }
+    match confirm("Approve these permissions?") {
+        Ok(true) => match ledger.approve(&p.dir, &p.text) {
+            Ok(()) => {
+                eprintln!("Approved. Recorded in {}", ledger.file().display());
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("kavach: could not record the approval: {e}");
+                ExitCode::from(1)
+            }
+        },
+        Ok(false) => {
+            eprintln!("Not approved.");
+            ExitCode::from(1)
+        }
+        Err(code) => code,
+    }
+}
+
+fn grant(args: &[String]) -> ExitCode {
+    if args.len() < 2 {
+        eprintln!("{USAGE}");
+        return ExitCode::from(64);
+    }
+    let mut wanted = Vec::new();
+    for a in &args[1..] {
+        match parse_permission(a) {
+            Ok(p) => wanted.push(p),
+            Err(e) => {
+                eprintln!("kavach: {e}");
+                return ExitCode::from(64);
+            }
+        }
+    }
+    let p = match load_project(&args[0]) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    let ledger = Ledger::default_location();
+    let new = kavach_perm::missing(&wanted, &p.manifest.grants);
+    if new.is_empty() {
+        eprintln!("Already granted in {}/kavach.toml.", p.dir.display());
+        if !ledger.is_approved(&p.dir, &p.text) {
+            eprintln!(
+                "The file is not approved yet; run `kavach approve {}`.",
+                p.dir.display()
+            );
+        }
+        return ExitCode::SUCCESS;
+    }
+    eprintln!(
+        "New permissions for programs in {}:\n{}\nAlready in kavach.toml{}:\n{}",
+        p.dir.display(),
+        describe_list(&new, Some(&p.dir)),
+        if ledger.is_approved(&p.dir, &p.text) {
+            ""
+        } else {
+            " (not approved yet)"
+        },
+        describe_list(&p.manifest.grants, Some(&p.dir))
+    );
+    match confirm("Grant the new permissions and approve all of the above?") {
+        Ok(true) => {}
+        Ok(false) => {
+            eprintln!("Nothing was changed.");
+            return ExitCode::from(1);
+        }
+        Err(code) => return code,
+    }
+    let text = match add_grants(&p.text, &new) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("kavach: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let path = p.dir.join("kavach.toml");
+    if let Err(e) = write_atomically(&path, &text).and_then(|_| ledger.approve(&p.dir, &text)) {
+        eprintln!("kavach: could not update {}: {e}", path.display());
+        return ExitCode::from(1);
+    }
+    eprintln!("Granted and approved.");
     ExitCode::SUCCESS
 }
