@@ -1,3 +1,4 @@
+pub mod approval;
 pub mod builtins;
 pub mod check;
 pub mod exhaust;
