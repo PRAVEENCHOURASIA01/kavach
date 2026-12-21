@@ -20,7 +20,7 @@ Version: draft 0 (Phase 0). This document is normative for the compiler and runt
   - `TYPE_IDENT` = `[A-Z][A-Za-z0-9]*` for types, enum variants and type aliases.
   Using the wrong case for a declaration is an error (E0103).
 - **Keywords:** `fn struct enum type const let var if else match while for in return break continue needs and or not true false`.
-- **Reserved module names:** `fs net env clock random stdout stdin str list map int dec csv`. They cannot be used as identifiers.
+- **Reserved module names:** `fs net env clock random stdout stdin str list map int dec csv json`. They cannot be used as identifiers.
 - **Literals:**
   - Integers: decimal only, `0` or `[1-9][0-9]*`. Negative numbers use unary `-`. A literal outside the i64 range is an error.
   - Decimals: an integer part, `.`, and at least one digit, such as `12.50` or `0.08`. The integer part follows the integer rules, so `01.5` is an error. At most 18 digits may follow the point, and at most 38 digits in all. A decimal keeps the places it was written with: `1.50` has two.
@@ -95,6 +95,7 @@ Notes on the grammar:
 | `Int` | 64-bit signed integer. Overflow traps. |
 | `Dec` | Exact decimal number: up to 38 significant digits, up to 18 of them after the point. It keeps its number of decimal places, so `1.50` prints as `1.50`. |
 | `Bool` | `true` or `false`. |
+| `Json` | A JSON value: null, a boolean, a number, a string, an array or an object. It is read and built only through the `json` module. |
 | `Str` | Immutable UTF-8 text. Lengths and indices count Unicode scalar values. |
 | `Unit` | The type of `()`. |
 | `List<T>` | Immutable sequence. |
@@ -125,7 +126,7 @@ Typing rules that differ from what models may expect:
 
 - **No user generics in the MVP.** Only built-in types are generic.
 - **No implicit conversions.** `Int` never becomes `Str` or `Dec`; use `int.to_str` or `dec.from_int`.
-- **Equality** (`==`, `!=`) is defined only on `Int`, `Bool`, `Str` and `Dec`. Ordering (`<` and the rest) only on `Int` and `Dec`. Both sides must have the same type. On `Dec` they compare values, so `1.5 == 1.50`.
+- **Equality** (`==`, `!=`) is defined only on `Int`, `Bool`, `Str` and `Dec`. Ordering (`<` and the rest) only on `Int` and `Dec`. Both sides must have the same type. On `Dec` they compare values, so `1.5 == 1.50`. `Json` values cannot be compared; compare `json.to_str(a) == json.to_str(b)` instead.
 - **Arithmetic.** `+ - * / %` work on two `Int` values. `+ - *` work on two `Dec` values; `/` and `%` on `Dec` are errors, because a quotient needs a number of places: use `dec.div(a, b, places)`. `++` is only on `Str`.
 - **Variant names are global.** Every enum variant name must be unique across the program and the built-ins (`Some None Ok Err NotFound Denied IoError NetError BadInput`). Variants are written unqualified: `Circle(2)`, not `Shape.Circle(2)`. A duplicate is an error (E0207).
 - **Local type inference.** A `let` or `var` without a type takes the type of its initialiser. An initialiser whose type is not fully known (`[]`, `map.empty()`, `None`) needs an annotation (E0208).
@@ -324,6 +325,23 @@ All functions are called as `module.name(args)`. Functions with no permission co
 | `csv.records(text)` | `Str -> Result<List<Map<Str, Str>>, Error>`, one map per row after the header | | |
 | `csv.records_sep(text, sep)` | `Str, Str -> Result<List<Map<Str, Str>>, Error>` | | |
 | `csv.to_str(rows)` | `List<List<Str>> -> Str` | | |
+| `json.parse(text)` | `Str -> Result<Json, Error>` | | |
+| `json.to_str(j)` | `Json -> Str`, on one line | | |
+| `json.pretty(j)` | `Json -> Str`, indented by two spaces | | |
+| `json.get(j, key)` | `Json, Str -> Result<Json, Error>` | | |
+| `json.at(j, i)` | `Json, Int -> Result<Json, Error>` | | |
+| `json.has(j, key)` | `Json, Str -> Bool` | | |
+| `json.kind(j)` | `Json -> Str`: `null`, `boolean`, `number`, `string`, `array` or `object` | | |
+| `json.as_str(j)` | `Json -> Result<Str, Error>` | | |
+| `json.as_int(j)` | `Json -> Result<Int, Error>` | | |
+| `json.as_dec(j)` | `Json -> Result<Dec, Error>` | | |
+| `json.as_bool(j)` | `Json -> Result<Bool, Error>` | | |
+| `json.as_list(j)` | `Json -> Result<List<Json>, Error>` | | |
+| `json.as_map(j)` | `Json -> Result<Map<Str, Json>, Error>` | | |
+| `json.null()` | `-> Json` | | |
+| `json.bool(b)`, `json.int(n)`, `json.dec(d)`, `json.string(s)` | `Bool`, `Int`, `Dec` or `Str` `-> Json` | | |
+| `json.array(xs)` | `List<Json> -> Json` | | |
+| `json.object(m)` | `Map<Str, Json> -> Json` | | |
 | `list.len(xs)` | `List<T> -> Int` | | |
 | `list.get(xs, i)` | `List<T>, Int -> Option<T>` | | |
 | `list.push(xs, x)` | `List<T>, T -> List<T>` | | |
@@ -384,6 +402,11 @@ The library deliberately leaves out: symlink creation, hard links, rename, chmod
 - **`csv.parse_sep` and `csv.records_sep`** take the separator as a one-character string, such as `";"` or `"\t"`. It must be ASCII and not a quote or a line break; anything else fails with `BadInput`.
 - **`csv.records`** takes the first row as the field names and returns one map per later row. It fails with `BadInput` when a row has a different number of fields from the header, naming the line, or when the header repeats a name. Values stay text: convert them with `int.parse` or `dec.parse`.
 - **`csv.to_str`** writes each row followed by `\n`, with fields separated by `,`. It quotes a field that contains `,`, `"`, `\r` or `\n`, doubling its quotes, and a row made of one empty field, so `csv.parse` reads back the same rows. A row with no fields is written as an empty line, which `csv.parse` skips.
+- **`json.parse`** follows RFC 8259 strictly, except that it ignores a leading byte-order mark. It fails with `BadInput("json: <problem> at line L, column C")`, where the column counts characters. The problems are `expected a value`, `invalid number`, `invalid escape`, `control character in string`, `unterminated string`, `expected a string key`, ``expected `:` ``, ``expected `,` or `]` ``, ``expected `,` or `}` ``, `unexpected text after the value` and `nesting deeper than 128 levels`. A `\u` escape for a UTF-16 surrogate must be one half of a valid pair. When an object repeats a key, the last value wins.
+- **JSON numbers keep their text.** `json.parse` accepts any JSON number, and `json.to_str` writes it back exactly as written, so `12.50` and `1E+400` survive a round trip. `json.as_dec` fails when the number needs more than 38 digits or 18 places. `json.as_int` fails when the number is not whole or does not fit an `Int`; `3.0` and `3e2` count as whole. `json.int` and `json.dec` write numbers as `int.to_str` and `dec.to_str` do.
+- **JSON objects are maps**, so `json.to_str` and `json.pretty` write their keys in sorted order, bytewise. Strings are written as UTF-8 with `"`, `\` and characters below U+0020 escaped: `\n`, `\r`, `\t`, `\b` and `\f` by name, the rest as `\u00XX`. `json.pretty` puts each element on its own line, indents two spaces per level, writes empty arrays and objects as `[]` and `{}`, and adds no final newline.
+- **JSON accessors fail with `BadInput`** naming what they found, such as `json: expected a string, found a number`, ``json: field `name` is missing`` or `json: index 3 is out of range for an array of length 2`. `json.has` is `false` for anything that is not an object.
+- **JSON nesting** is limited to 128 levels of arrays and objects. Text nested deeper fails to parse, and `json.array` or `json.object` traps if it would build a deeper value.
 - **`dec.parse`** accepts an optional `+` or `-`, digits with at most one `.` and at least one digit (`.5` and `5.` are allowed), and an optional exponent such as `e3` or `E-2`. There must be no spaces or thousands separators. The places are those written, adjusted by the exponent: `2.5E-3` is `0.0025` and `1.000e2` is `100.0`. It fails with `BadInput("invalid decimal: <s>")` for anything else, or when the value would need more than 18 places or 38 digits.
 
 ## 7. Runtime enforcement
@@ -478,6 +501,7 @@ A trap ends the program immediately with exit code 2 and a message on stderr. Tr
 - integer overflow in `+ - *`, and `-` applied to `i64::MIN`;
 - a `Dec` result with more than 38 digits (`decimal overflow`), and `dec.to_int` of a value outside the `Int` range;
 - `dec.div` by zero, and `dec.round` or `dec.div` with places outside 0 to 18;
+- `json.array` or `json.object` building a value nested deeper than 128 levels;
 - division or remainder by zero, and `i64::MIN / -1` (`i64::MIN % -1` is 0);
 - `random.int(lo, hi)` with `lo > hi`;
 - a host function given a malformed value, which only a hand-written module can do;

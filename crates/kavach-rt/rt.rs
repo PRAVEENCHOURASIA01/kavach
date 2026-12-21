@@ -18,6 +18,7 @@ pub const TRAP_OVERFLOW: i64 = 1;
 pub const TRAP_DIVIDE_BY_ZERO: i64 = 2;
 pub const TRAP_DECIMAL_OVERFLOW: i64 = 7;
 pub const TRAP_DECIMAL_PLACES: i64 = 8;
+pub const TRAP_JSON_DEPTH: i64 = 9;
 pub const TRAP_OUT_OF_MEMORY: i64 = 4;
 pub const TRAP_BAD_VALUE: i64 = 5;
 
@@ -1112,4 +1113,560 @@ pub extern "C" fn csv_to_str(rows: i64) -> i64 {
         out.push(b"\n");
     }
     out.finish()
+}
+
+const JSON_MAX_DEPTH: i64 = 128;
+
+fn json_node(tag: i64, payload: i64, depth: i64) -> i64 {
+    obj(&[tag, payload, depth])
+}
+
+fn json_tag(j: i64) -> i64 {
+    let t = word(j, 0);
+    if !(0..=5).contains(&t) {
+        trap(TRAP_BAD_VALUE);
+    }
+    t
+}
+
+fn json_payload(j: i64) -> i64 {
+    word(j, 1)
+}
+
+fn json_depth(j: i64) -> i64 {
+    json_tag(j);
+    word(j, 2)
+}
+
+fn max_value_depth(n: i64) -> i64 {
+    if n == 0 {
+        return 0;
+    }
+    json_depth(word(n, VAL))
+        .max(max_value_depth(word(n, LEFT)))
+        .max(max_value_depth(word(n, RIGHT)))
+}
+
+fn json_wrap(tag: i64, payload: i64) -> i64 {
+    json_container(tag, payload).unwrap_or_else(|| trap(TRAP_JSON_DEPTH))
+}
+
+fn json_container(tag: i64, payload: i64) -> Option<i64> {
+    let inner = if tag == 4 {
+        elems(payload).iter().map(|x| json_depth(*x)).max().unwrap_or(0)
+    } else {
+        max_value_depth(payload)
+    };
+    if inner >= JSON_MAX_DEPTH {
+        None
+    } else {
+        Some(json_node(tag, payload, inner + 1))
+    }
+}
+
+struct JsonReader<'a> {
+    t: &'a [u8],
+    i: usize,
+}
+
+impl JsonReader<'_> {
+    fn fail(&self, at: usize, what: &[u8]) -> i64 {
+        let (mut line, mut col) = (1, 1);
+        for &c in &self.t[..at] {
+            if c == b'\n' {
+                line += 1;
+                col = 1;
+            } else if c & 0xC0 != 0x80 {
+                col += 1;
+            }
+        }
+        let mut m = StrBuilder::new(64);
+        m.push(b"json: ");
+        m.push(what);
+        let _ = write!(m, " at line {line}, column {col}");
+        bad_input(m.finish())
+    }
+
+    fn at(&self, k: usize) -> Option<u8> {
+        self.t.get(k).copied()
+    }
+
+    fn space(&mut self) {
+        while matches!(self.at(self.i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.i += 1;
+        }
+    }
+
+    fn literal(&mut self, w: &[u8], node: (i64, i64)) -> Result<i64, i64> {
+        if self.t[self.i..].starts_with(w) {
+            self.i += w.len();
+            Ok(json_node(node.0, node.1, 0))
+        } else {
+            Err(self.fail(self.i, b"expected a value"))
+        }
+    }
+
+    fn value(&mut self, level: i64) -> Result<i64, i64> {
+        self.space();
+        match self.at(self.i) {
+            Some(b'[') => self.array(level),
+            Some(b'{') => self.object(level),
+            Some(b'"') => Ok(json_node(3, self.string()?, 0)),
+            Some(b'-' | b'0'..=b'9') => self.number(),
+            Some(b't') => self.literal(b"true", (1, 1)),
+            Some(b'f') => self.literal(b"false", (1, 0)),
+            Some(b'n') => self.literal(b"null", (0, 0)),
+            _ => Err(self.fail(self.i, b"expected a value")),
+        }
+    }
+
+    fn array(&mut self, level: i64) -> Result<i64, i64> {
+        if level >= JSON_MAX_DEPTH {
+            return Err(self.fail(self.i, b"nesting deeper than 128 levels"));
+        }
+        self.i += 1;
+        let mut xs = list_new(0);
+        self.space();
+        if self.at(self.i) == Some(b']') {
+            self.i += 1;
+            return Ok(json_node(4, xs, 1));
+        }
+        loop {
+            xs = list_push(xs, self.value(level + 1)?);
+            self.space();
+            match self.at(self.i) {
+                Some(b',') => self.i += 1,
+                Some(b']') => {
+                    self.i += 1;
+                    return Ok(json_wrap(4, xs));
+                }
+                _ => return Err(self.fail(self.i, b"expected `,` or `]`")),
+            }
+        }
+    }
+
+    fn object(&mut self, level: i64) -> Result<i64, i64> {
+        if level >= JSON_MAX_DEPTH {
+            return Err(self.fail(self.i, b"nesting deeper than 128 levels"));
+        }
+        self.i += 1;
+        let mut m = 0;
+        self.space();
+        if self.at(self.i) == Some(b'}') {
+            self.i += 1;
+            return Ok(json_node(5, 0, 1));
+        }
+        loop {
+            self.space();
+            if self.at(self.i) != Some(b'"') {
+                return Err(self.fail(self.i, b"expected a string key"));
+            }
+            let k = self.string()?;
+            self.space();
+            if self.at(self.i) != Some(b':') {
+                return Err(self.fail(self.i, b"expected `:`"));
+            }
+            self.i += 1;
+            let v = self.value(level + 1)?;
+            m = map_set(m, k, v, 1);
+            self.space();
+            match self.at(self.i) {
+                Some(b',') => self.i += 1,
+                Some(b'}') => {
+                    self.i += 1;
+                    return Ok(json_wrap(5, m));
+                }
+                _ => return Err(self.fail(self.i, b"expected `,` or `}`")),
+            }
+        }
+    }
+
+    fn hex4(&self, k: usize) -> Option<u32> {
+        let h = self.t.get(k..k + 4)?;
+        let mut v = 0;
+        for &c in h {
+            v = v * 16 + (c as char).to_digit(16)?;
+        }
+        Some(v)
+    }
+
+    fn string(&mut self) -> Result<i64, i64> {
+        let open = self.i;
+        self.i += 1;
+        let mut out = StrBuilder::new(16);
+        loop {
+            let Some(c) = self.at(self.i) else {
+                return Err(self.fail(open, b"unterminated string"));
+            };
+            match c {
+                b'"' => {
+                    self.i += 1;
+                    return Ok(out.finish());
+                }
+                b'\\' => {
+                    let start = self.i;
+                    let simple = match self.at(self.i + 1) {
+                        Some(b'"') => Some(b'"'),
+                        Some(b'\\') => Some(b'\\'),
+                        Some(b'/') => Some(b'/'),
+                        Some(b'b') => Some(8),
+                        Some(b'f') => Some(12),
+                        Some(b'n') => Some(b'\n'),
+                        Some(b'r') => Some(b'\r'),
+                        Some(b't') => Some(b'\t'),
+                        _ => None,
+                    };
+                    if let Some(e) = simple {
+                        out.push(&[e]);
+                        self.i += 2;
+                        continue;
+                    }
+                    let bad = |r: &Self| r.fail(start, b"invalid escape");
+                    if self.at(self.i + 1) != Some(b'u') {
+                        return Err(bad(self));
+                    }
+                    let Some(hi) = self.hex4(self.i + 2) else {
+                        return Err(bad(self));
+                    };
+                    self.i += 6;
+                    let code = if (0xD800..0xDC00).contains(&hi) {
+                        let lo = if self.at(self.i) == Some(b'\\') && self.at(self.i + 1) == Some(b'u') {
+                            self.hex4(self.i + 2)
+                        } else {
+                            None
+                        };
+                        match lo {
+                            Some(lo) if (0xDC00..0xE000).contains(&lo) => {
+                                self.i += 6;
+                                0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)
+                            }
+                            _ => return Err(bad(self)),
+                        }
+                    } else if (0xDC00..0xE000).contains(&hi) {
+                        return Err(bad(self));
+                    } else {
+                        hi
+                    };
+                    let mut buf = [0u8; 4];
+                    let ch = char::from_u32(code).unwrap_or('\u{fffd}');
+                    out.push(ch.encode_utf8(&mut buf).as_bytes());
+                }
+                0..=0x1F => return Err(self.fail(self.i, b"control character in string")),
+                _ => {
+                    let start = self.i;
+                    while matches!(self.at(self.i), Some(c) if c != b'"' && c != b'\\' && c >= 0x20) {
+                        self.i += 1;
+                    }
+                    out.push(&self.t[start..self.i]);
+                }
+            }
+        }
+    }
+
+    fn number(&mut self) -> Result<i64, i64> {
+        let start = self.i;
+        while matches!(self.at(self.i), Some(b'0'..=b'9' | b'+' | b'-' | b'.' | b'e' | b'E')) {
+            self.i += 1;
+        }
+        let s = &self.t[start..self.i];
+        if !json_number_ok(s) {
+            return Err(self.fail(start, b"invalid number"));
+        }
+        Ok(json_node(2, new_str(&[s]), 0))
+    }
+}
+
+fn json_number_ok(s: &[u8]) -> bool {
+    let digits = |i: &mut usize| {
+        let from = *i;
+        while matches!(s.get(*i), Some(b'0'..=b'9')) {
+            *i += 1;
+        }
+        *i > from
+    };
+    let mut i = usize::from(s.first() == Some(&b'-'));
+    match s.get(i) {
+        Some(b'0') => i += 1,
+        Some(b'1'..=b'9') => {
+            digits(&mut i);
+        }
+        _ => return false,
+    }
+    if s.get(i) == Some(&b'.') {
+        i += 1;
+        if !digits(&mut i) {
+            return false;
+        }
+    }
+    if matches!(s.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(s.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        if !digits(&mut i) {
+            return false;
+        }
+    }
+    i == s.len()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_parse(s: i64) -> i64 {
+    let t = bytes(s);
+    let t = t.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(t);
+    let mut r = JsonReader { t, i: 0 };
+    let v = match r.value(0) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    r.space();
+    if r.i < t.len() {
+        return r.fail(r.i, b"unexpected text after the value");
+    }
+    ok_v(v)
+}
+
+fn json_quote(out: &mut StrBuilder, s: &[u8]) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    out.push(b"\"");
+    let mut from = 0;
+    for (i, &c) in s.iter().enumerate() {
+        let esc: &[u8] = match c {
+            b'"' => b"\\\"",
+            b'\\' => b"\\\\",
+            b'\n' => b"\\n",
+            b'\r' => b"\\r",
+            b'\t' => b"\\t",
+            8 => b"\\b",
+            12 => b"\\f",
+            0..=0x1F => &[b'\\', b'u', b'0', b'0', HEX[(c >> 4) as usize], HEX[(c & 15) as usize]],
+            _ => continue,
+        };
+        out.push(&s[from..i]);
+        out.push(esc);
+        from = i + 1;
+    }
+    out.push(&s[from..]);
+    out.push(b"\"");
+}
+
+fn json_break(out: &mut StrBuilder, indent: usize, level: usize) {
+    if indent > 0 {
+        out.push(b"\n");
+        for _ in 0..indent * level {
+            out.push(b" ");
+        }
+    }
+}
+
+fn json_members(out: &mut StrBuilder, n: i64, first: &mut bool, indent: usize, level: usize) {
+    if n == 0 {
+        return;
+    }
+    json_members(out, word(n, LEFT), first, indent, level);
+    if !*first {
+        out.push(b",");
+    }
+    *first = false;
+    json_break(out, indent, level + 1);
+    json_quote(out, bytes(word(n, KEY)));
+    out.push(if indent > 0 { &b": "[..] } else { &b":"[..] });
+    json_write(out, word(n, VAL), indent, level + 1);
+    json_members(out, word(n, RIGHT), first, indent, level);
+}
+
+fn json_write(out: &mut StrBuilder, j: i64, indent: usize, level: usize) {
+    let p = json_payload(j);
+    match json_tag(j) {
+        0 => out.push(b"null"),
+        1 => out.push(if p != 0 { &b"true"[..] } else { &b"false"[..] }),
+        2 => out.push(bytes(p)),
+        3 => json_quote(out, bytes(p)),
+        4 => {
+            let xs = elems(p);
+            if xs.is_empty() {
+                out.push(b"[]");
+                return;
+            }
+            out.push(b"[");
+            for (k, x) in xs.iter().enumerate() {
+                if k > 0 {
+                    out.push(b",");
+                }
+                json_break(out, indent, level + 1);
+                json_write(out, *x, indent, level + 1);
+            }
+            json_break(out, indent, level);
+            out.push(b"]");
+        }
+        _ => {
+            if p == 0 {
+                out.push(b"{}");
+                return;
+            }
+            out.push(b"{");
+            json_members(out, p, &mut true, indent, level);
+            json_break(out, indent, level);
+            out.push(b"}");
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_to_str(j: i64) -> i64 {
+    let mut out = StrBuilder::new(64);
+    json_write(&mut out, j, 0, 0);
+    out.finish()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_pretty(j: i64) -> i64 {
+    let mut out = StrBuilder::new(64);
+    json_write(&mut out, j, 2, 0);
+    out.finish()
+}
+
+fn json_found(tag: i64) -> &'static [u8] {
+    match tag {
+        0 => b"null",
+        1 => b"a boolean",
+        2 => b"a number",
+        3 => b"a string",
+        4 => b"an array",
+        _ => b"an object",
+    }
+}
+
+fn json_want(j: i64, tag: i64, want: &[u8]) -> Result<i64, i64> {
+    let t = json_tag(j);
+    if t == tag {
+        Ok(json_payload(j))
+    } else {
+        Err(bad_input(new_str(&[b"json: expected ", want, b", found ", json_found(t)])))
+    }
+}
+
+fn json_result(r: Result<i64, i64>) -> i64 {
+    match r {
+        Ok(v) => ok_v(v),
+        Err(e) => e,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_get(j: i64, key: i64) -> i64 {
+    json_result(json_want(j, 5, b"an object").and_then(|m| match find(m, key, 1) {
+        0 => Err(bad_input(new_str(&[b"json: field `", bytes(key), b"` is missing"]))),
+        n => Ok(word(n, VAL)),
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_at(j: i64, i: i64) -> i64 {
+    json_result(json_want(j, 4, b"an array").and_then(|xs| {
+        if i >= 0 && i < list_len(xs) {
+            Ok(list_at(xs, i))
+        } else {
+            let mut m = StrBuilder::new(64);
+            let _ = write!(m, "json: index {i} is out of range for an array of length {}", list_len(xs));
+            Err(bad_input(m.finish()))
+        }
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_has(j: i64, key: i64) -> i64 {
+    b(json_tag(j) == 5 && find(json_payload(j), key, 1) != 0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_kind(j: i64) -> i64 {
+    let name: &[u8] = match json_tag(j) {
+        0 => b"null",
+        1 => b"boolean",
+        2 => b"number",
+        3 => b"string",
+        4 => b"array",
+        _ => b"object",
+    };
+    new_str(&[name])
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_as_str(j: i64) -> i64 {
+    json_result(json_want(j, 3, b"a string"))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_as_bool(j: i64) -> i64 {
+    json_result(json_want(j, 1, b"a boolean"))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_as_list(j: i64) -> i64 {
+    json_result(json_want(j, 4, b"an array"))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_as_map(j: i64) -> i64 {
+    json_result(json_want(j, 5, b"an object"))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_as_dec(j: i64) -> i64 {
+    json_result(json_want(j, 2, b"a number").and_then(|t| match parse_decimal(bytes(t)) {
+        Some((m, s)) => Ok(mk_dec(m, s)),
+        None => Err(bad_input(new_str(&[b"json: number `", bytes(t), b"` does not fit a Dec"]))),
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_as_int(j: i64) -> i64 {
+    json_result(json_want(j, 2, b"a number").and_then(|t| {
+        let fail = |why: &[u8]| Err(bad_input(new_str(&[b"json: number `", bytes(t), why])));
+        match parse_decimal(bytes(t)) {
+            Some((m, s)) if m % pow10(s) != 0 => fail(b"` is not a whole number"),
+            Some((m, s)) => match i64::try_from(m / pow10(s)) {
+                Ok(n) => Ok(n),
+                Err(_) => fail(b"` does not fit an Int"),
+            },
+            None => fail(b"` does not fit an Int"),
+        }
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_null() -> i64 {
+    json_node(0, 0, 0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_bool(v: i64) -> i64 {
+    json_node(1, i64::from(v != 0), 0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_int(n: i64) -> i64 {
+    json_node(2, int_to_str(n), 0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_dec(d: i64) -> i64 {
+    json_node(2, dec_to_str(d), 0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_string(s: i64) -> i64 {
+    text(s);
+    json_node(3, s, 0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_array(xs: i64) -> i64 {
+    json_wrap(4, xs)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn json_object(m: i64) -> i64 {
+    json_wrap(5, m)
 }

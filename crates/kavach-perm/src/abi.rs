@@ -23,6 +23,7 @@ pub const TRAP_BAD_VALUE: i64 = 5;
 pub const TRAP_OUTPUT_LIMIT: i64 = 6;
 pub const TRAP_DECIMAL_OVERFLOW: i64 = 7;
 pub const TRAP_DECIMAL_PLACES: i64 = 8;
+pub const TRAP_JSON_DEPTH: i64 = 9;
 
 pub struct HostFn {
     pub name: &'static str,
@@ -179,6 +180,26 @@ pub const RT_FNS: &[(&str, usize)] = &[
     ("csv_records", 1),
     ("csv_records_sep", 2),
     ("csv_to_str", 1),
+    ("json_parse", 1),
+    ("json_to_str", 1),
+    ("json_pretty", 1),
+    ("json_get", 2),
+    ("json_at", 2),
+    ("json_has", 2),
+    ("json_kind", 1),
+    ("json_as_str", 1),
+    ("json_as_int", 1),
+    ("json_as_dec", 1),
+    ("json_as_bool", 1),
+    ("json_as_list", 1),
+    ("json_as_map", 1),
+    ("json_null", 0),
+    ("json_bool", 1),
+    ("json_int", 1),
+    ("json_dec", 1),
+    ("json_string", 1),
+    ("json_array", 1),
+    ("json_object", 1),
 ];
 
 pub fn candidate_text(entries: &[String]) -> String {

@@ -59,7 +59,7 @@ fn main() -> Unit needs stdout {
 
 ## Types
 
-`Int` (64-bit, overflow traps), `Dec` (exact decimal such as `12.50`; use it for money and anything with a decimal point), `Bool`, `Str`, `Unit` (value `()`), `List<T>`, `Map<K, V>` (K is `Int` or `Str`, keys sorted), `Option<T>` (`Some(x)`, `None`), `Result<T, E>` (`Ok(x)`, `Err(e)`), `HttpResponse` (fields `status: Int`, `body: Str`).
+`Int` (64-bit, overflow traps), `Dec` (exact decimal such as `12.50`; use it for money and anything with a decimal point), `Json` (any JSON value, used only through the `json` functions), `Bool`, `Str`, `Unit` (value `()`), `List<T>`, `Map<K, V>` (K is `Int` or `Str`, keys sorted), `Option<T>` (`Some(x)`, `None`), `Result<T, E>` (`Ok(x)`, `Err(e)`), `HttpResponse` (fields `status: Int`, `body: Str`).
 
 The built-in `Error` is `NotFound(Str) | Denied(Str) | IoError(Str) | NetError(Str) | BadInput(Str)`.
 
@@ -127,6 +127,9 @@ Pure (no permission):
 - `str.trim(s)`, `str.upper(s)`, `str.lower(s)`, `str.slice(s, from, to) -> Option<Str>`
 - `int.to_str(n) -> Str`, `int.parse(s) -> Result<Int, Error>`
 - `csv.parse(text) -> Result<List<List<Str>>, Error>`, `csv.records(text) -> Result<List<Map<Str, Str>>, Error>` (the header row gives the keys), `csv.parse_sep(text, ";")`, `csv.records_sep(text, "\t")`, `csv.to_str(rows) -> Str` (quotes fields as needed)
+- `json.parse(text) -> Result<Json, Error>`, `json.to_str(j) -> Str`, `json.pretty(j) -> Str`
+- Read JSON: `json.get(j, "key") -> Result<Json, Error>`, `json.at(j, i) -> Result<Json, Error>`, `json.has(j, "key") -> Bool`, `json.kind(j) -> Str` (`"null"`, `"boolean"`, `"number"`, `"string"`, `"array"`, `"object"`), `json.as_str(j) -> Result<Str, Error>`, `json.as_int(j)`, `json.as_dec(j)`, `json.as_bool(j)`, `json.as_list(j) -> Result<List<Json>, Error>`, `json.as_map(j) -> Result<Map<Str, Json>, Error>`
+- Build JSON: `json.null()`, `json.bool(b)`, `json.int(n)`, `json.dec(d)`, `json.string(s)`, `json.array(xs)` (`xs: List<Json>`), `json.object(m)` (`m: Map<Str, Json>`)
 - `dec.parse(s) -> Result<Dec, Error>` (accepts `12.50`, `-3`, `1e3`; no spaces), `dec.to_str(d) -> Str`, `dec.from_int(n) -> Dec`, `dec.to_int(d) -> Int` (drops the decimals), `dec.round(d, places) -> Dec` (half away from zero), `dec.div(a, b, places) -> Dec`, `dec.abs(d)`
 - `list.len(xs)`, `list.get(xs, i) -> Option<T>`, `list.push(xs, x) -> List<T>` (returns a new list), `list.concat(a, b)`, `list.range(from, to)` (excludes `to`), `list.sort(xs)` (Int, Str or Dec), `list.reverse(xs)`
 - `map.empty()`, `map.get(m, k) -> Option<V>`, `map.set(m, k, v) -> Map` (returns a new map), `map.has(m, k) -> Bool`, `map.remove(m, k)`, `map.keys(m) -> List<K>`
@@ -147,6 +150,22 @@ With permissions:
 ## Common patterns
 
 ```kavach
+fn user_names(text: Str) -> Result<List<Str>, Error> {
+    let data = json.parse(text)?;
+    var names: List<Str> = [];
+    for user in json.as_list(json.get(data, "users")?)? {
+        names = list.push(names, json.as_str(json.get(user, "name")?)?);
+    }
+    Ok(names)
+}
+
+fn order_json(id: Int, total: Dec) -> Str {
+    var o: Map<Str, Json> = map.empty();
+    o = map.set(o, "id", json.int(id));
+    o = map.set(o, "total", json.dec(total));
+    json.to_str(json.object(o))
+}
+
 fn total(text: Str) -> Result<Dec, Error> {
     let rows = csv.records(text)?;
     var sum = 0.00;

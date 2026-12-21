@@ -72,6 +72,86 @@ fn records(r: Result<List<Map<Str, Str>>, Error>) -> Str {
     }
 }
 
+fn jv(r: Result<Json, Error>) -> Str {
+    match r {
+        Ok(j) => json.to_str(j),
+        Err(BadInput(m)) => m,
+        Err(_) => "other error",
+    }
+}
+
+fn iv(r: Result<Int, Error>) -> Str {
+    match r {
+        Ok(n) => int.to_str(n),
+        Err(BadInput(m)) => m,
+        Err(_) => "other error",
+    }
+}
+
+fn dv(r: Result<Dec, Error>) -> Str {
+    match r {
+        Ok(d) => dec.to_str(d),
+        Err(BadInput(m)) => m,
+        Err(_) => "other error",
+    }
+}
+
+fn sv(r: Result<Str, Error>) -> Str {
+    match r {
+        Ok(x) => x,
+        Err(BadInput(m)) => m,
+        Err(_) => "other error",
+    }
+}
+
+fn walk(j: Json) -> Str {
+    let k = json.kind(j);
+    var out: List<Str> = [k];
+    match json.as_list(j) {
+        Ok(xs) => {
+            for x in xs {
+                out = list.push(out, walk(x));
+            }
+        }
+        Err(_) => {}
+    }
+    match json.as_map(j) {
+        Ok(m) => {
+            for name in map.keys(m) {
+                let v = match map.get(m, name) {
+                    Some(x) => walk(x),
+                    None => "?",
+                };
+                out = list.push(out, esc(name) ++ ":" ++ v);
+            }
+        }
+        Err(_) => {}
+    }
+    if k == "number" {
+        out = list.push(out, iv(json.as_int(j)) ++ "/" ++ dv(json.as_dec(j)));
+    }
+    if k == "string" {
+        out = list.push(out, esc(sv(json.as_str(j))));
+    }
+    "(" ++ str.join(out, " ") ++ ")"
+}
+
+fn check(t: Str) -> Str {
+    match json.parse(t) {
+        Ok(j) => {
+            let again = match json.parse(json.pretty(j)) {
+                Ok(k) => {
+                    if json.to_str(k) == json.to_str(j) { "stable" } else { "changed" }
+                }
+                Err(_) => "unreadable",
+            };
+            esc(json.to_str(j)) ++ "\n" ++ esc(json.pretty(j)) ++ "\n" ++ walk(j) ++ "\n" ++ again
+        }
+        Err(BadInput(m)) => m,
+        Err(_) => "other error",
+    }
+}
+
 "#;
 
 fn program(body: &str) -> String {
@@ -523,4 +603,410 @@ fn random_tables_survive_a_round_trip() {
         );
         assert_eq!(interp, compiled, "for:\n{source}");
     }
+}
+
+#[test]
+fn json_reads_and_writes_documents() {
+    expect(
+        r#"    let doc = json.parse(" {\"name\": \"Ada\", \"tags\": [\"x\", \"y\"], \"n\": 12.50, \"ok\": true, \"none\": null, \"big\": 1E+400, \"a\": 1, \"a\": 2} ")?;
+    stdout.println(json.to_str(doc));
+    stdout.println(json.pretty(doc));
+    stdout.println(json.as_str(json.get(doc, "name")?)?);
+    stdout.println(dec.to_str(json.as_dec(json.get(doc, "n")?)?));
+    stdout.println(json.as_str(json.at(json.get(doc, "tags")?, 1)?)?);
+    stdout.println(json.kind(json.get(doc, "none")?));
+    stdout.println(if json.has(doc, "ok") and (not json.has(doc, "missing")) { "has" } else { "no" });
+    stdout.println(if json.as_bool(json.get(doc, "ok")?)? { "true" } else { "false" });
+    stdout.println(int.to_str(list.len(json.as_list(json.get(doc, "tags")?)?)));
+    stdout.println(str.join(map.keys(json.as_map(doc)?), ","));
+"#,
+        r#"{"a":2,"big":1E+400,"n":12.50,"name":"Ada","none":null,"ok":true,"tags":["x","y"]}
+{
+  "a": 2,
+  "big": 1E+400,
+  "n": 12.50,
+  "name": "Ada",
+  "none": null,
+  "ok": true,
+  "tags": [
+    "x",
+    "y"
+  ]
+}
+Ada
+12.50
+y
+null
+has
+true
+2
+a,big,n,name,none,ok,tags
+"#,
+    );
+}
+
+#[test]
+fn json_text_round_trips_escapes_and_numbers() {
+    expect(
+        &lines(&[
+            r#"jv(json.parse("  [ ]  "))"#,
+            r#"jv(json.parse("{\"a\":{},\"b\":[[]]}"))"#,
+            r#"jv(json.parse("\"\\u00e9\\ud83d\\ude00\\/\\b\\f\\n\\r\\t\\\"\\\\\""))"#,
+            r#"jv(json.parse("[-0,0,1.5e-3,2E10,-12.0]"))"#,
+            r#"jv(json.parse("\u{feff}[1]"))"#,
+            r#"jv(json.parse("\"é日本\""))"#,
+            r#"json.to_str(json.string("\u{1}\u{1f}é"))"#,
+            r#"int.to_str(str.len(json.to_str(json.string("\u{7f}"))))"#,
+        ]),
+        r#"[]
+{"a":{},"b":[[]]}
+"é😀/\b\f\n\r\t\"\\"
+[-0,0,1.5e-3,2E10,-12.0]
+[1]
+"é日本"
+"\u0001\u001fé"
+3
+"#,
+    );
+}
+
+#[test]
+fn json_errors_name_the_line_and_column() {
+    let deep = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+    let cases = [
+        (r#""""#.to_string(), "expected a value at line 1, column 1"),
+        (
+            r#""  \n ""#.to_string(),
+            "expected a value at line 2, column 2",
+        ),
+        (
+            r#""[1,]""#.to_string(),
+            "expected a value at line 1, column 4",
+        ),
+        (
+            r#""{\"a\":1,}""#.to_string(),
+            "expected a string key at line 1, column 8",
+        ),
+        (
+            r#""{\"a\" 1}""#.to_string(),
+            "expected `:` at line 1, column 6",
+        ),
+        (
+            r#""[1 2]""#.to_string(),
+            "expected `,` or `]` at line 1, column 4",
+        ),
+        (
+            r#""{\"a\":1 \"b\":2}""#.to_string(),
+            "expected `,` or `}` at line 1, column 8",
+        ),
+        (r#""01""#.to_string(), "invalid number at line 1, column 1"),
+        (
+            r#""[1.]""#.to_string(),
+            "invalid number at line 1, column 2",
+        ),
+        (r#""-""#.to_string(), "invalid number at line 1, column 1"),
+        (
+            r#""[1e+]""#.to_string(),
+            "invalid number at line 1, column 2",
+        ),
+        (
+            r#""[+1]""#.to_string(),
+            "expected a value at line 1, column 2",
+        ),
+        (
+            r#""\"abc""#.to_string(),
+            "unterminated string at line 1, column 1",
+        ),
+        (
+            r#""\"a\\qb\"""#.to_string(),
+            "invalid escape at line 1, column 3",
+        ),
+        (
+            r#""\"\\ud800\"""#.to_string(),
+            "invalid escape at line 1, column 2",
+        ),
+        (
+            r#""\"\\ud800\\u0041\"""#.to_string(),
+            "invalid escape at line 1, column 2",
+        ),
+        (
+            r#""\"\\udc00x\"""#.to_string(),
+            "invalid escape at line 1, column 2",
+        ),
+        (
+            r#""\"\\u12g4\"""#.to_string(),
+            "invalid escape at line 1, column 2",
+        ),
+        (
+            r#""\"\\u+123\"""#.to_string(),
+            "invalid escape at line 1, column 2",
+        ),
+        (
+            r#""\"tab\there\"""#.to_string(),
+            "control character in string at line 1, column 5",
+        ),
+        (
+            r#""[true, nul]""#.to_string(),
+            "expected a value at line 1, column 8",
+        ),
+        (
+            r#""{} x""#.to_string(),
+            "unexpected text after the value at line 1, column 4",
+        ),
+        (
+            r#""[\"é\", ?]""#.to_string(),
+            "expected a value at line 1, column 7",
+        ),
+        (
+            r#""[\r\n  1,\r\n  x\n]""#.to_string(),
+            "expected a value at line 3, column 3",
+        ),
+        (
+            format!("\"{}\"", deep(129)),
+            "nesting deeper than 128 levels at line 1, column 129",
+        ),
+    ];
+    let body: String = cases
+        .iter()
+        .map(|(t, _)| format!("    stdout.println(jv(json.parse({t})));\n"))
+        .collect();
+    let want: String = cases.iter().map(|(_, m)| format!("json: {m}\n")).collect();
+    expect(&body, &want);
+    expect(
+        &format!(
+            "    stdout.println(int.to_str(str.len(json.to_str(json.parse(\"{}\")?))));\n",
+            deep(128)
+        ),
+        "256\n",
+    );
+}
+
+#[test]
+fn json_accessors_say_what_they_found() {
+    expect(
+        &lines(&[
+            r#"jv(json.get(json.parse("[1]")?, "a"))"#,
+            r#"jv(json.get(json.parse("{}")?, "a"))"#,
+            r#"jv(json.at(json.parse("[1,2]")?, 2))"#,
+            r#"jv(json.at(json.parse("[1,2]")?, -1))"#,
+            r#"jv(json.at(json.parse("{}")?, 0))"#,
+            r#"sv(json.as_str(json.parse("5")?))"#,
+            r#"sv(json.as_str(json.parse("null")?))"#,
+            r#"sv(json.as_str(json.parse("true")?))"#,
+            r#"iv(json.as_int(json.parse("\"5\"")?))"#,
+            r#"iv(json.as_int(json.parse("12")?))"#,
+            r#"iv(json.as_int(json.parse("-3.000")?))"#,
+            r#"iv(json.as_int(json.parse("2.5e1")?))"#,
+            r#"iv(json.as_int(json.parse("1.5")?))"#,
+            r#"iv(json.as_int(json.parse("9223372036854775808")?))"#,
+            r#"iv(json.as_int(json.parse("-9223372036854775808")?))"#,
+            r#"iv(json.as_int(json.parse("1e400")?))"#,
+            r#"dv(json.as_dec(json.parse("0.1")?))"#,
+            r#"dv(json.as_dec(json.parse("-2.50E2")?))"#,
+            r#"dv(json.as_dec(json.parse("1e-19")?))"#,
+            r#"dv(json.as_dec(json.parse("[]")?))"#,
+            r#"str.join([json.kind(json.null()), json.kind(json.bool(true)), json.kind(json.int(1)), json.kind(json.string("")), json.kind(json.array([])), json.kind(json.object(map.empty()))], ",")"#,
+        ]),
+        "json: expected an object, found an array
+json: field `a` is missing
+json: index 2 is out of range for an array of length 2
+json: index -1 is out of range for an array of length 2
+json: expected an array, found an object
+json: expected a string, found a number
+json: expected a string, found null
+json: expected a string, found a boolean
+json: expected a number, found a string
+12
+-3
+25
+json: number `1.5` is not a whole number
+json: number `9223372036854775808` does not fit an Int
+-9223372036854775808
+json: number `1e400` does not fit an Int
+0.1
+-250
+json: number `1e-19` does not fit a Dec
+json: expected a number, found an array
+null,boolean,number,string,array,object
+",
+    );
+}
+
+#[test]
+fn json_values_are_built_and_printed() {
+    expect(
+        r#"    var o: Map<Str, Json> = map.empty();
+    o = map.set(o, "name", json.string("Ada \"A\" L\n"));
+    o = map.set(o, "n", json.int(-42));
+    o = map.set(o, "price", json.dec(12.50));
+    o = map.set(o, "zero", json.dec(-0.00));
+    o = map.set(o, "ok", json.bool(false));
+    o = map.set(o, "nothing", json.null());
+    o = map.set(o, "list", json.array([json.int(1), json.array([]), json.object(map.empty())]));
+    let doc = json.object(o);
+    stdout.println(json.to_str(doc));
+    stdout.println(json.pretty(json.array([])));
+    stdout.println(json.pretty(json.object(map.empty())));
+    stdout.println(json.pretty(json.array([json.array([json.null()]), json.int(2)])));
+    let back = json.parse(json.pretty(doc))?;
+    stdout.println(if json.to_str(back) == json.to_str(doc) { "same" } else { "differs" });
+"#,
+        r#"{"list":[1,[],{}],"n":-42,"name":"Ada \"A\" L\n","nothing":null,"ok":false,"price":12.50,"zero":0.00}
+[]
+{}
+[
+  [
+    null
+  ],
+  2
+]
+same
+"#,
+    );
+}
+
+#[test]
+fn json_nesting_is_limited_when_building() {
+    let deep = format!("{}{}", "[".repeat(128), "]".repeat(128));
+    expect(
+        "    var j = json.null();\n    for i in list.range(0, 128) {\n        j = json.array([j]);\n    }\n    stdout.println(int.to_str(str.len(json.to_str(j))));\n    j = json.array([j]);\n    stdout.println(\"unreachable\");\n",
+        "260\ntrap: json nesting deeper than 128 levels",
+    );
+    expect(
+        &format!(
+            "    var m: Map<Str, Json> = map.empty();\n    m = map.set(m, \"k\", json.parse(\"{deep}\")?);\n    let j = json.object(m);\n    stdout.println(\"unreachable\");\n"
+        ),
+        "trap: json nesting deeper than 128 levels",
+    );
+}
+
+fn random_json(r: &mut Seq, depth: u32, out: &mut String) {
+    let space = [" ", "", "", "\n", "\t", "\r\n"];
+    out.push_str(space[r.below(space.len() as u64) as usize]);
+    let pick = if depth >= 4 { r.below(4) } else { r.below(7) };
+    match pick {
+        0 => out.push_str(["null", "true", "false"][r.below(3) as usize]),
+        1 => out.push_str(
+            [
+                "0",
+                "-0",
+                "1",
+                "-1",
+                "12.50",
+                "1e3",
+                "1E+3",
+                "2.5e-3",
+                "1e-19",
+                "1e400",
+                "0.1",
+                "3.000",
+                "1.5",
+                "123456789012345678901234567890123456789",
+                "9223372036854775807",
+                "9223372036854775808",
+                "-9223372036854775808",
+                "0.000000000000000001",
+            ][r.below(18) as usize],
+        ),
+        2 | 3 => {
+            out.push('"');
+            for _ in 0..r.below(5) {
+                out.push_str(
+                    [
+                        "a",
+                        "Z",
+                        " ",
+                        "é",
+                        "日",
+                        "\\n",
+                        "\\\"",
+                        "\\\\",
+                        "\\/",
+                        "\\u00e9",
+                        "\\ud83d\\ude00",
+                        "\\u0001",
+                        ",",
+                        "{",
+                    ][r.below(14) as usize],
+                );
+            }
+            out.push('"');
+        }
+        4 | 5 => {
+            out.push('[');
+            for k in 0..r.below(4) {
+                if k > 0 {
+                    out.push(',');
+                }
+                random_json(r, depth + 1, out);
+            }
+            out.push(']');
+        }
+        _ => {
+            out.push('{');
+            for k in 0..r.below(4) {
+                if k > 0 {
+                    out.push(',');
+                }
+                out.push_str(
+                    ["\"a\"", "\"b\"", "\"é\"", "\"\"", "\"a\\u0062\""][r.below(5) as usize],
+                );
+                out.push_str(space[r.below(space.len() as u64) as usize]);
+                out.push(':');
+                random_json(r, depth + 1, out);
+            }
+            out.push('}');
+        }
+    }
+    out.push_str(space[r.below(space.len() as u64) as usize]);
+}
+
+#[test]
+fn random_json_reads_the_same_both_ways() {
+    let mut r = Seq(0x853C_49E6_748F_EA9B);
+    let noise = [
+        "[", "]", "{", "}", ":", ",", "\"", "\\", "-", ".", "e", "0", "9", "t", "n", " ", "\t",
+        "\n", "é", "x", "+",
+    ];
+    let (mut good, mut bad) = (0, 0);
+    for _ in 0..12 {
+        let mut body = String::new();
+        for _ in 0..30 {
+            let mut text = String::new();
+            random_json(&mut r, 0, &mut text);
+            let mut chars: Vec<char> = text.chars().collect();
+            for _ in 0..r.below(3) {
+                let at = r.below(chars.len() as u64 + 1) as usize;
+                match r.below(3) {
+                    0 if at < chars.len() => {
+                        chars.remove(at);
+                    }
+                    _ => {
+                        for c in noise[r.below(noise.len() as u64) as usize].chars().rev() {
+                            chars.insert(at, c);
+                        }
+                    }
+                }
+            }
+            let text: String = chars.into_iter().collect();
+            body.push_str(&format!("    stdout.println(check({}));\n", kv_lit(&text)));
+        }
+        let source = program(&body);
+        let (interp, compiled) = run_both(&source);
+        assert!(
+            !interp.contains("trap") && !interp.contains("other error"),
+            "{interp}"
+        );
+        assert!(
+            !interp.contains("changed") && !interp.contains("unreadable"),
+            "{interp}"
+        );
+        assert_eq!(interp, compiled, "for:\n{source}");
+        good += interp.matches("stable").count();
+        bad += interp.lines().filter(|l| l.starts_with("json: ")).count();
+    }
+    assert!(
+        good > 100 && bad > 50,
+        "{good} documents read, {bad} rejected"
+    );
 }

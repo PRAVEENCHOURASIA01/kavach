@@ -430,7 +430,7 @@ impl Checker {
             }
         };
         match name {
-            "Int" | "Bool" | "Str" | "Dec" | "Unit" | "Error" | "HttpResponse" => {
+            "Int" | "Bool" | "Str" | "Dec" | "Json" | "Unit" | "Error" | "HttpResponse" => {
                 if !arity(self, 0) {
                     return Ty::Unknown;
                 }
@@ -963,6 +963,36 @@ impl Checker {
             (Ty::Int, t) if t == Ty::dec() => d = d.with_suggestion(
                 "Int and Dec don't mix: start from a Dec such as `0.0`, or convert with `dec.to_int(...)`, which drops the decimals",
             ),
+            (t, Ty::Str) if t == Ty::json() => d = d.with_suggestion(
+                "wrap text with `json.string(...)`, or read JSON text with `json.parse(...)?`",
+            ),
+            (t, Ty::Int) if t == Ty::json() => d = d.with_suggestion("wrap it with `json.int(...)`"),
+            (t, Ty::Bool) if t == Ty::json() => d = d.with_suggestion("wrap it with `json.bool(...)`"),
+            (t, a) if t == Ty::json() && a == Ty::dec() => {
+                d = d.with_suggestion("wrap it with `json.dec(...)`")
+            }
+            (Ty::Str, t) if t == Ty::json() => d = d.with_suggestion(
+                "read a string with `json.as_str(...)?`, or write JSON text with `json.to_str(...)`",
+            ),
+            (Ty::Int, t) if t == Ty::json() => d = d.with_suggestion("read it with `json.as_int(...)?`"),
+            (Ty::Bool, t) if t == Ty::json() => d = d.with_suggestion("read it with `json.as_bool(...)?`"),
+            (e, t) if t == Ty::json() && e == Ty::dec() => {
+                d = d.with_suggestion("read it with `json.as_dec(...)?`")
+            }
+            (Ty::List(e), Ty::List(a)) if *e == Ty::json() => {
+                if let Some(wrap) = json_builder(&a) {
+                    d = d.with_suggestion(format!(
+                        "every element must be a Json: wrap each one with `json.{wrap}(...)`"
+                    ))
+                }
+            }
+            (Ty::Map(_, e), Ty::Map(_, a)) if *e == Ty::json() => {
+                if let Some(wrap) = json_builder(&a) {
+                    d = d.with_suggestion(format!(
+                        "every value must be a Json: wrap each one with `json.{wrap}(...)`"
+                    ))
+                }
+            }
             (x, Ty::Result(inner, _)) if self.subst.unify(&x.clone(), &inner) => {
                 d = d.with_suggestion(
                     "this is a Result: unwrap it with `?` or handle it with `match`",
@@ -1985,6 +2015,11 @@ impl Checker {
         );
         if let Some(c) = closest(&name.text, fields.iter().map(|(f, _)| f.as_str())) {
             d = d.with_suggestion(format!("did you mean `{c}`?"));
+        } else if r == Ty::json() {
+            d = d.with_suggestion(format!(
+                "read a JSON field with `json.get(value, \"{}\")?`",
+                name.text
+            ));
         } else if let Some(m) = method_module(&r) {
             d = d.with_suggestion(format!(
                 "Kavach has no methods; use `{m}.{}(value)` if that function exists",
@@ -2157,5 +2192,15 @@ impl Checker {
             }
         }
         result.unwrap_or(Ty::Never)
+    }
+}
+
+fn json_builder(t: &Ty) -> Option<&'static str> {
+    match t {
+        Ty::Int => Some("int"),
+        Ty::Bool => Some("bool"),
+        Ty::Str => Some("string"),
+        t if *t == Ty::dec() => Some("dec"),
+        _ => None,
     }
 }

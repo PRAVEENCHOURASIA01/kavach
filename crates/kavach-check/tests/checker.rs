@@ -291,3 +291,43 @@ fn decimal_literals_are_checked_when_lexed() {
         "{msg}"
     );
 }
+
+#[test]
+fn json_values_are_read_and_built_through_the_json_module() {
+    ok(&with_main(
+        "fn names(text: Str) -> Result<List<Str>, Error> {\n    let data = json.parse(text)?;\n    var out: List<Str> = [];\n    for user in json.as_list(json.get(data, \"users\")?)? {\n        out = list.push(out, json.as_str(json.get(user, \"name\")?)?);\n    }\n    Ok(out)\n}\n\nfn body(name: Str, total: Dec) -> Str {\n    var o: Map<Str, Json> = map.empty();\n    o = map.set(o, \"name\", json.string(name));\n    o = map.set(o, \"total\", json.dec(total));\n    o = map.set(o, \"tags\", json.array([json.null(), json.bool(true), json.int(1)]));\n    json.to_str(json.object(o))\n}",
+    ));
+}
+
+#[test]
+fn json_mistakes_get_specific_hints() {
+    let (_, msg, hint) = first_diag(&with_main(
+        "fn take(s: Str) -> Str {\n    s\n}\n\nfn a(j: Json) -> Str {\n    take(j)\n}",
+    ));
+    assert!(
+        msg.contains("expected Str, found Json") && hint.contains("json.as_str"),
+        "{msg} / {hint}"
+    );
+    let (_, _, hint) = first_diag(&with_main("fn b() -> Json {\n    json.array([1, 2])\n}"));
+    assert!(
+        hint.contains("wrap each one with `json.int(...)`"),
+        "{hint}"
+    );
+    let (_, _, hint) = first_diag(&with_main(
+        "fn c(o: Map<Str, Json>) -> Map<Str, Json> {\n    map.set(o, \"n\", 1.5)\n}",
+    ));
+    assert!(hint.contains("json.dec(...)"), "{hint}");
+    let (code, _, hint) = first_diag(&with_main("fn d(j: Json) -> Str {\n    j.name\n}"));
+    assert!(
+        code == Code::E0201 && hint.contains("json.get(value, \"name\")?"),
+        "{hint}"
+    );
+    let (_, _, hint) = first_diag(&with_main(
+        "fn f(j: Json) -> Result<Int, Error> {\n    let n: Int = json.get(j, \"n\")?;\n    Ok(n)\n}",
+    ));
+    assert!(hint.contains("json.as_int(...)?"), "{hint}");
+    let (_, msg, _) = first_diag(&with_main(
+        "fn g(a: Json, b: Json) -> Bool {\n    a == b\n}",
+    ));
+    assert!(msg.contains("found Json"), "{msg}");
+}

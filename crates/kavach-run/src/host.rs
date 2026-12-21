@@ -98,6 +98,7 @@ pub fn trap_message(code: i64) -> String {
         abi::TRAP_OUTPUT_LIMIT => "stdout output limit exceeded".into(),
         abi::TRAP_DECIMAL_OVERFLOW => "decimal overflow".into(),
         abi::TRAP_DECIMAL_PLACES => "decimal places must be between 0 and 18".into(),
+        abi::TRAP_JSON_DEPTH => "json nesting deeper than 128 levels".into(),
         n => format!("trap code {n}"),
     }
 }

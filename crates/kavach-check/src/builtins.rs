@@ -3,7 +3,7 @@ use kavach_perm::Kind;
 
 pub const MODULES: &[&str] = &[
     "fs", "net", "env", "clock", "random", "stdout", "stdin", "str", "list", "map", "int", "dec",
-    "csv",
+    "csv", "json",
 ];
 
 pub const BUILTIN_TYPES: &[&str] = &[
@@ -11,6 +11,7 @@ pub const BUILTIN_TYPES: &[&str] = &[
     "Bool",
     "Str",
     "Dec",
+    "Json",
     "Unit",
     "List",
     "Map",
@@ -63,6 +64,11 @@ pub fn module_functions(module: &str) -> &'static [&'static str] {
             "parse", "to_str", "from_int", "to_int", "round", "div", "abs",
         ],
         "csv" => &["parse", "parse_sep", "records", "records_sep", "to_str"],
+        "json" => &[
+            "parse", "to_str", "pretty", "get", "at", "has", "kind", "as_str", "as_int", "as_dec",
+            "as_bool", "as_list", "as_map", "null", "bool", "int", "dec", "string", "array",
+            "object",
+        ],
         "list" => &["len", "get", "push", "concat", "range", "sort", "reverse"],
         "map" => &["empty", "get", "set", "has", "remove", "keys"],
         "fs" => &[
@@ -131,6 +137,24 @@ pub fn lookup(module: &str, name: &str, subst: &mut Subst) -> Option<BuiltinSig>
         ("csv", "records") => sig(vec![Str], io(Ty::list(Ty::map(Str, Str)))),
         ("csv", "records_sep") => sig(vec![Str, Str], io(Ty::list(Ty::map(Str, Str)))),
         ("csv", "to_str") => sig(vec![Ty::list(Ty::list(Str))], Str),
+        ("json", "parse") => sig(vec![Str], io(Ty::json())),
+        ("json", "to_str" | "pretty" | "kind") => sig(vec![Ty::json()], Str),
+        ("json", "get") => sig(vec![Ty::json(), Str], io(Ty::json())),
+        ("json", "at") => sig(vec![Ty::json(), Int], io(Ty::json())),
+        ("json", "has") => sig(vec![Ty::json(), Str], Bool),
+        ("json", "as_str") => sig(vec![Ty::json()], io(Str)),
+        ("json", "as_int") => sig(vec![Ty::json()], io(Int)),
+        ("json", "as_dec") => sig(vec![Ty::json()], io(Ty::dec())),
+        ("json", "as_bool") => sig(vec![Ty::json()], io(Bool)),
+        ("json", "as_list") => sig(vec![Ty::json()], io(Ty::list(Ty::json()))),
+        ("json", "as_map") => sig(vec![Ty::json()], io(Ty::map(Str, Ty::json()))),
+        ("json", "null") => sig(vec![], Ty::json()),
+        ("json", "bool") => sig(vec![Bool], Ty::json()),
+        ("json", "int") => sig(vec![Int], Ty::json()),
+        ("json", "dec") => sig(vec![Ty::dec()], Ty::json()),
+        ("json", "string") => sig(vec![Str], Ty::json()),
+        ("json", "array") => sig(vec![Ty::list(Ty::json())], Ty::json()),
+        ("json", "object") => sig(vec![Ty::map(Str, Ty::json())], Ty::json()),
         ("list", _) => {
             let t = subst.fresh();
             match name {
@@ -201,6 +225,7 @@ pub fn method_module(t: &Ty) -> Option<&'static str> {
         Ty::List(_) => Some("list"),
         Ty::Map(_, _) => Some("map"),
         Ty::Named(n) if n == "Dec" => Some("dec"),
+        Ty::Named(n) if n == "Json" => Some("json"),
         _ => None,
     }
 }

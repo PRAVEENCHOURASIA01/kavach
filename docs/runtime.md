@@ -35,6 +35,7 @@ Every Kavach value is one `i64`.
 | `Bool` | 0 or 1 |
 | `Unit` | 0 |
 | `Str` | pointer to `[len][bytes...]` |
+| `Json` | pointer to `[tag][payload][depth]`. Tags: 0 null, 1 boolean (payload 0 or 1), 2 number (payload is its text), 3 string, 4 array (payload is a `List<Json>`), 5 object (payload is a `Map<Str, Json>`). `depth` is the nesting depth, at most 128 |
 | `Dec` | pointer to `[lo][hi][places]`: the low and high words of a two's-complement 128-bit integer `m`, and the number of places `s`, for the value m / 10^s |
 | `List<T>` | pointer to a header `[len][buf]`; `buf` points to `[used][cap][elems...]` |
 | `Map<K, V>` | pointer to a persistent AVL node `[key][val][left][right][height]`; 0 is the empty map |
@@ -159,7 +160,7 @@ Each module is written in WAT by hand and handed to `kavach_run::run` directly, 
 
 ### Standard library cross-checks
 
-`stdlib.rs` runs each program twice: compiled to WebAssembly, and in the interpreter, whose library is written independently. Both must print exactly the expected output, traps included. For decimals it covers places, rounding, division, comparison, parsing edge cases and every trap, plus 720 seeded random operations on which the two implementations must agree. For CSV it covers quoting, line endings, blank lines, separators, records and their errors, and writing; 400 random texts are read by both parsers, each twice, and 200 random tables are written and read back.
+`stdlib.rs` runs each program twice: compiled to WebAssembly, and in the interpreter, whose library is written independently. Both must print exactly the expected output, traps included. For decimals it covers places, rounding, division, comparison, parsing edge cases and every trap, plus 720 seeded random operations on which the two implementations must agree. For CSV it covers quoting, line endings, blank lines, separators, records and their errors, and writing; 400 random texts are read by both parsers, each twice, and 200 random tables are written and read back. For JSON it covers every parse error with its line and column, every accessor, building and printing, and the nesting limit; 360 random documents, many of them deliberately corrupted, are read by both parsers, and each one that reads is printed, walked value by value and read back.
 
 ### Differential testing
 

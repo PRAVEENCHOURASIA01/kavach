@@ -1,5 +1,6 @@
 mod csv;
 mod dec;
+mod json;
 
 use dec::{Dec, Fault};
 use kavach_check::{CheckResult, Env};
@@ -17,6 +18,7 @@ pub enum Key {
 pub enum Value {
     Int(i64),
     Dec(Dec),
+    Json(Rc<json::Json>),
     Bool(bool),
     Str(Rc<str>),
     Unit,
@@ -73,6 +75,13 @@ fn decimal(r: Result<Dec, Fault>) -> R<Value> {
     match r {
         Ok(d) => Ok(Value::Dec(d)),
         Err(f) => trap(f.message()),
+    }
+}
+
+fn json_value(r: Result<Value, String>) -> Value {
+    match r {
+        Ok(v) => variant("Ok", vec![v]),
+        Err(m) => bad_input_value(m),
     }
 }
 
@@ -691,6 +700,35 @@ impl<'a> Interp<'a> {
             ("csv", "records_sep") => {
                 records_value(csv::separator(&s(&a[1])).and_then(|c| csv::records(&s(&a[0]), c)))
             }
+            ("json", "parse") => json_value(json::parse(&s(&a[0]))),
+            ("json", "to_str" | "pretty") => {
+                let mut out = String::new();
+                json::render(&a[0], if function == "pretty" { 2 } else { 0 }, 0, &mut out);
+                Value::Str(out.into())
+            }
+            ("json", "kind") => str_v(json::kind(json::node(&a[0]))),
+            ("json", "get") => json_value(json::get(&a[0], &s(&a[1]))),
+            ("json", "at") => json_value(json::at(&a[0], int(&a[1]))),
+            ("json", "has") => Value::Bool(json::has(&a[0], &s(&a[1]))),
+            ("json", "as_str") => json_value(json::read(&a[0], "a string")),
+            ("json", "as_bool") => json_value(json::read(&a[0], "a boolean")),
+            ("json", "as_list") => json_value(json::read(&a[0], "an array")),
+            ("json", "as_map") => json_value(json::read(&a[0], "an object")),
+            ("json", "as_int") => json_value(json::as_int(&a[0])),
+            ("json", "as_dec") => json_value(json::as_dec(&a[0])),
+            ("json", "null") => json::leaf(json::Node::Null),
+            ("json", "bool") => json::leaf(json::Node::Bool(boolean(&a[0]))),
+            ("json", "int") => json::leaf(json::Node::Num(int(&a[0]).to_string().into())),
+            ("json", "dec") => json::leaf(json::Node::Num(dec(&a[0]).render().into())),
+            ("json", "string") => json::leaf(json::Node::Str(s(&a[0]))),
+            ("json", "array") => match json::container(json::Node::Arr(list(&a[0]))) {
+                Some(v) => v,
+                None => return trap(json::TOO_DEEP),
+            },
+            ("json", "object") => match json::container(json::Node::Obj(map(&a[0]))) {
+                Some(v) => v,
+                None => return trap(json::TOO_DEEP),
+            },
             ("csv", "to_str") => {
                 let rows: Vec<Vec<String>> = list(&a[0])
                     .iter()
