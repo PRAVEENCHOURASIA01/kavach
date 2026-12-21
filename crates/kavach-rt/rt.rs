@@ -927,7 +927,6 @@ pub extern "C" fn dec_parse(s: i64) -> i64 {
     }
 }
 
-
 fn ok_v(v: i64) -> i64 {
     obj(&[0, v])
 }
@@ -1062,7 +1061,11 @@ fn csv_records_of(t: &[u8], sep: u8) -> i64 {
     let names = elems(header);
     for (j, name) in names.iter().enumerate() {
         if names[..j].iter().any(|n| bytes(*n) == bytes(*name)) {
-            return bad_input(new_str(&[b"csv: the header has `", bytes(*name), b"` twice"]));
+            return bad_input(new_str(&[
+                b"csv: the header has `",
+                bytes(*name),
+                b"` twice",
+            ]));
         }
     }
     for r in 1..list_len(rows) {
@@ -1104,7 +1107,11 @@ pub extern "C" fn csv_to_str(rows: i64) -> i64 {
             if quote {
                 out.push(b"\"");
                 for c in b2 {
-                    out.push(if *c == b'"' { b"\"\"" } else { core::slice::from_ref(c) });
+                    out.push(if *c == b'"' {
+                        b"\"\""
+                    } else {
+                        core::slice::from_ref(c)
+                    });
                 }
                 out.push(b"\"");
             } else {
@@ -1154,7 +1161,11 @@ fn json_wrap(tag: i64, payload: i64) -> i64 {
 
 fn json_container(tag: i64, payload: i64) -> Option<i64> {
     let inner = if tag == 4 {
-        elems(payload).iter().map(|x| json_depth(*x)).max().unwrap_or(0)
+        elems(payload)
+            .iter()
+            .map(|x| json_depth(*x))
+            .max()
+            .unwrap_or(0)
     } else {
         max_value_depth(payload)
     };
@@ -1331,7 +1342,9 @@ impl JsonReader<'_> {
                     };
                     self.i += 6;
                     let code = if (0xD800..0xDC00).contains(&hi) {
-                        let lo = if self.at(self.i) == Some(b'\\') && self.at(self.i + 1) == Some(b'u') {
+                        let lo = if self.at(self.i) == Some(b'\\')
+                            && self.at(self.i + 1) == Some(b'u')
+                        {
                             self.hex4(self.i + 2)
                         } else {
                             None
@@ -1355,7 +1368,8 @@ impl JsonReader<'_> {
                 0..=0x1F => return Err(self.fail(self.i, b"control character in string")),
                 _ => {
                     let start = self.i;
-                    while matches!(self.at(self.i), Some(c) if c != b'"' && c != b'\\' && c >= 0x20) {
+                    while matches!(self.at(self.i), Some(c) if c != b'"' && c != b'\\' && c >= 0x20)
+                    {
                         self.i += 1;
                     }
                     out.push(&self.t[start..self.i]);
@@ -1366,7 +1380,10 @@ impl JsonReader<'_> {
 
     fn number(&mut self) -> Result<i64, i64> {
         let start = self.i;
-        while matches!(self.at(self.i), Some(b'0'..=b'9' | b'+' | b'-' | b'.' | b'e' | b'E')) {
+        while matches!(
+            self.at(self.i),
+            Some(b'0'..=b'9' | b'+' | b'-' | b'.' | b'e' | b'E')
+        ) {
             self.i += 1;
         }
         let s = &self.t[start..self.i];
@@ -1440,7 +1457,14 @@ fn json_quote(out: &mut StrBuilder, s: &[u8]) {
             b'\t' => b"\\t",
             8 => b"\\b",
             12 => b"\\f",
-            0..=0x1F => &[b'\\', b'u', b'0', b'0', HEX[(c >> 4) as usize], HEX[(c & 15) as usize]],
+            0..=0x1F => &[
+                b'\\',
+                b'u',
+                b'0',
+                b'0',
+                HEX[(c >> 4) as usize],
+                HEX[(c & 15) as usize],
+            ],
             _ => continue,
         };
         out.push(&s[from..i]);
@@ -1543,7 +1567,12 @@ fn json_want(j: i64, tag: i64, want: &[u8]) -> Result<i64, i64> {
     if t == tag {
         Ok(json_payload(j))
     } else {
-        Err(bad_input(new_str(&[b"json: expected ", want, b", found ", json_found(t)])))
+        Err(bad_input(new_str(&[
+            b"json: expected ",
+            want,
+            b", found ",
+            json_found(t),
+        ])))
     }
 }
 
@@ -1556,10 +1585,16 @@ fn json_result(r: Result<i64, i64>) -> i64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn json_get(j: i64, key: i64) -> i64 {
-    json_result(json_want(j, 5, b"an object").and_then(|m| match find(m, key, 1) {
-        0 => Err(bad_input(new_str(&[b"json: field `", bytes(key), b"` is missing"]))),
-        n => Ok(word(n, VAL)),
-    }))
+    json_result(
+        json_want(j, 5, b"an object").and_then(|m| match find(m, key, 1) {
+            0 => Err(bad_input(new_str(&[
+                b"json: field `",
+                bytes(key),
+                b"` is missing",
+            ]))),
+            n => Ok(word(n, VAL)),
+        }),
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -1569,7 +1604,11 @@ pub extern "C" fn json_at(j: i64, i: i64) -> i64 {
             Ok(list_at(xs, i))
         } else {
             let mut m = StrBuilder::new(64);
-            let _ = write!(m, "json: index {i} is out of range for an array of length {}", list_len(xs));
+            let _ = write!(
+                m,
+                "json: index {i} is out of range for an array of length {}",
+                list_len(xs)
+            );
             Err(bad_input(m.finish()))
         }
     }))
@@ -1615,10 +1654,16 @@ pub extern "C" fn json_as_map(j: i64) -> i64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn json_as_dec(j: i64) -> i64 {
-    json_result(json_want(j, 2, b"a number").and_then(|t| match parse_decimal(bytes(t)) {
-        Some((m, s)) => Ok(mk_dec(m, s)),
-        None => Err(bad_input(new_str(&[b"json: number `", bytes(t), b"` does not fit a Dec"]))),
-    }))
+    json_result(
+        json_want(j, 2, b"a number").and_then(|t| match parse_decimal(bytes(t)) {
+            Some((m, s)) => Ok(mk_dec(m, s)),
+            None => Err(bad_input(new_str(&[
+                b"json: number `",
+                bytes(t),
+                b"` does not fit a Dec",
+            ]))),
+        }),
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -1722,7 +1767,8 @@ fn date_in_range(d: Option<i64>) -> i64 {
 }
 
 fn civil_ok(y: i64, m: i64, d: i64) -> Option<i64> {
-    let valid = (1..=9999).contains(&y) && (1..=12).contains(&m) && d >= 1 && d <= days_in_month(y, m);
+    let valid =
+        (1..=9999).contains(&y) && (1..=12).contains(&m) && d >= 1 && d <= days_in_month(y, m);
     valid.then(|| days_from_civil(y, m, d))
 }
 
@@ -1741,7 +1787,11 @@ fn parse_ymd(t: &[u8]) -> Option<i64> {
     if t.get(4) != Some(&b'-') || t.get(7) != Some(&b'-') {
         return None;
     }
-    civil_ok(two_digits_at(t, 0, 4)?, two_digits_at(t, 5, 2)?, two_digits_at(t, 8, 2)?)
+    civil_ok(
+        two_digits_at(t, 0, 4)?,
+        two_digits_at(t, 5, 2)?,
+        two_digits_at(t, 8, 2)?,
+    )
 }
 
 fn write_ymd(out: &mut StrBuilder, d: i64) {
@@ -1833,10 +1883,17 @@ pub extern "C" fn date_to_ms(d: i64) -> i64 {
 
 fn parse_datetime(t: &[u8]) -> Option<i64> {
     let day = parse_ymd(t)?;
-    if !matches!(t.get(10), Some(b'T' | b't' | b' ')) || t.get(13) != Some(&b':') || t.get(16) != Some(&b':') {
+    if !matches!(t.get(10), Some(b'T' | b't' | b' '))
+        || t.get(13) != Some(&b':')
+        || t.get(16) != Some(&b':')
+    {
         return None;
     }
-    let (h, mi, s) = (two_digits_at(t, 11, 2)?, two_digits_at(t, 14, 2)?, two_digits_at(t, 17, 2)?);
+    let (h, mi, s) = (
+        two_digits_at(t, 11, 2)?,
+        two_digits_at(t, 14, 2)?,
+        two_digits_at(t, 17, 2)?,
+    );
     if h > 23 || mi > 59 || s > 59 {
         return None;
     }
@@ -1853,7 +1910,12 @@ fn parse_datetime(t: &[u8]) -> Option<i64> {
             return None;
         }
         for k in 0..3 {
-            milli = milli * 10 + if k < n { i64::from(t[start + k] - b'0') } else { 0 };
+            milli = milli * 10
+                + if k < n {
+                    i64::from(t[start + k] - b'0')
+                } else {
+                    0
+                };
         }
     }
     let offset = match t.get(i) {
