@@ -98,7 +98,7 @@ pub fn module_functions(module: &str) -> &'static [&'static str] {
             "create_dir",
             "remove_file",
         ],
-        "net" => &["http_get", "http_post"],
+        "net" => &["http_get", "http_post", "request"],
         "env" => &["get"],
         "clock" => &["now_ms", "monotonic_ms"],
         "random" => &["int"],
@@ -116,6 +116,17 @@ fn sig(params: Vec<Ty>, ret: Ty) -> BuiltinSig {
         checked_arg: None,
         constraints: Vec::new(),
     }
+}
+
+pub const HTTP_RESPONSE_FIELDS: [&str; 3] = ["status", "body", "headers"];
+
+pub fn http_response_fields() -> Vec<(String, Ty)> {
+    let types = [Ty::Int, Ty::Str, Ty::map(Ty::Str, Ty::Str)];
+    HTTP_RESPONSE_FIELDS
+        .iter()
+        .zip(types)
+        .map(|(f, t)| (f.to_string(), t))
+        .collect()
 }
 
 fn effect(params: Vec<Ty>, ret: Ty, permission: Kind, checked_arg: Option<usize>) -> BuiltinSig {
@@ -232,6 +243,12 @@ pub fn lookup(module: &str, name: &str, subst: &mut Subst) -> Option<BuiltinSig>
             io(Ty::Named("HttpResponse".into())),
             Kind::NetConnect,
             Some(0),
+        ),
+        ("net", "request") => effect(
+            vec![Str, Str, Ty::map(Str, Str), Str],
+            io(Ty::Named("HttpResponse".into())),
+            Kind::NetConnect,
+            Some(1),
         ),
         ("env", "get") => effect(vec![Str], Ty::option(Str), Kind::EnvRead, Some(0)),
         ("clock", "now_ms" | "monotonic_ms") => effect(vec![], Int, Kind::Clock, None),

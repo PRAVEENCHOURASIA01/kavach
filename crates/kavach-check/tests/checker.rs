@@ -219,7 +219,7 @@ fn every_effectful_builtin_carries_its_permission() {
             }
         }
     }
-    assert_eq!(effects, 18);
+    assert_eq!(effects, 19);
 }
 
 fn first_diag(src: &str) -> (Code, String, String) {
@@ -364,5 +364,34 @@ fn date_mistakes_get_specific_hints() {
     assert!(
         msg.contains("map keys must be Int, Str or Date, found Dec"),
         "{msg}"
+    );
+}
+
+#[test]
+fn https_requests_name_port_443_and_carry_headers() {
+    ok(&with_main(
+        "fn etag(token: Str) -> Result<Str, Error> needs net.connect(\"api.example.com:443\") {\n    let h = map.set(map.empty(), \"Authorization\", \"Bearer \" ++ token);\n    let r = net.request(\"GET\", \"https://api.example.com/v1/items\", h, \"\")?;\n    match map.get(r.headers, \"etag\") {\n        Some(v) => Ok(v),\n        None => Ok(\"\"),\n    }\n}",
+    ));
+    let (code, msg, hint) = first_diag(&with_main(
+        "fn f() -> Result<HttpResponse, Error> {\n    net.request(\"DELETE\", \"https://api.example.com/v1/items/3\", map.empty(), \"\")\n}",
+    ));
+    assert!(
+        code == Code::E0301 && msg.contains("net.request needs net.connect"),
+        "{msg}"
+    );
+    assert!(
+        hint.contains("net.connect(\"api.example.com:443\")"),
+        "{hint}"
+    );
+    let (code, msg, hint) = first_diag(&with_main(
+        "fn fake() -> HttpResponse {\n    HttpResponse(status: 200, body: \"ok\")\n}",
+    ));
+    assert!(
+        code == Code::E0202 && msg.contains("all of its fields"),
+        "{msg}"
+    );
+    assert!(
+        hint.contains("HttpResponse(status: ..., body: ..., headers: ...)"),
+        "{hint}"
     );
 }

@@ -305,7 +305,8 @@ fn network_hosts_must_match_exactly() {
         ("http://localhost:8081/", "localhost:8081"),
         ("http://localhost:8080@evil.example/", "localhost:8080"),
         ("http://LOCALHOST.:8080/", "localhost:8080"),
-        ("https://localhost:8080/", "localhost:8080"),
+        ("https://localhost/", "localhost:8080"),
+        ("https://localhost:8080@evil.example/", "localhost:8080"),
         ("http://2130706433:8080/", "localhost:8080"),
     ] {
         let mut w = Wat::new().host("net_http_get", 2);
@@ -323,6 +324,44 @@ fn network_hosts_must_match_exactly() {
             "{url}: {:?}",
             r.outcome
         );
+    }
+}
+
+#[test]
+fn forged_header_maps_are_refused_or_trapped() {
+    let root = project();
+    let perms = "net_connect = [\"localhost:8080\"]";
+    let cases = [
+        (
+            "(local.set $i (call $str_alloc (i64.const 32)))
+             (i64.store offset=16 (i32.wrap_i64 (local.get $i)) (local.get $i))",
+            Outcome::Failed("BadInput(\"a request can have at most 100 headers\")".into()),
+        ),
+        (
+            "(local.set $i (i64.const 0x7fffffffffff))",
+            Outcome::Trapped("invalid map passed to the runtime".into()),
+        ),
+        (
+            "(local.set $i (call $str_alloc (i64.const 32)))
+             (i64.store (i32.wrap_i64 (local.get $i)) (i64.const 0x7fffffffffff))",
+            Outcome::Trapped("invalid string passed to the runtime".into()),
+        ),
+    ];
+    for (forge, want) in cases {
+        let mut w = Wat::new().host("net_request", 5);
+        let m = w.s("GET");
+        let u = w.s("http://localhost:8080/");
+        let b = w.s("");
+        let c = w.s("localhost:8080");
+        let body = format!(
+            "{forge}
+             (local.set $r (call $net_request {m} {u} (local.get $i) {b} {c}))
+             (if (result i64) (i64.eqz (call $tag (local.get $r)))
+               (then (i64.const 0))
+               (else (call $payload (local.get $r))))"
+        );
+        let r = run_wat(&w.body(&body), perms, &root);
+        assert_eq!(r.outcome, want, "{forge}");
     }
 }
 

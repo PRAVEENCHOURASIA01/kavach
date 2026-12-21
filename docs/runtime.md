@@ -41,7 +41,7 @@ Every Kavach value is one `i64`.
 | `List<T>` | pointer to a header `[len][buf]`; `buf` points to `[used][cap][elems...]` |
 | `Map<K, V>` | pointer to a persistent AVL node `[key][val][left][right][height]`; 0 is the empty map |
 | `Option`, `Result`, `Error`, user enums | pointer to `[tag][fields...]` |
-| structs, `HttpResponse` | pointer to `[fields...]`; `HttpResponse` is `[status][body]` |
+| structs, `HttpResponse` | pointer to `[fields...]`; `HttpResponse` is `[status][body][headers]`. The host builds `headers` as a balanced tree of `Map<Str, Str>` nodes, sorted by name, so the runtime library's map functions read it like any other map |
 | function values | index into the module's function table |
 
 Words are 8 bytes, little-endian.
@@ -115,6 +115,8 @@ Host functions allocate their results by calling the runtime library's exported 
 | HTTP response | 16 MiB |
 | HTTP timeout | 10 s |
 
+For `https://`, the runtime trusts only the Mozilla roots built into the binary. Embedders and tests can add trust anchors as DER certificates in `Options::tls_roots`; the `https.rs` tests use this with a throwaway CA made by `rcgen`. The CLI has no flag for it.
+
 | Outcome | Exit |
 |---|---|
 | `run` returned 0 | 0 |
@@ -146,7 +148,8 @@ Each module is written in WAT by hand and handed to `kavach_run::run` directly, 
 | A symlink that stays inside the grant | works, as a control |
 | Write into a read-only grant, or write through `..` or `.` candidates | `Denied`, and no file is created |
 | Import `fs_write_text` with only a read grant | refused, exit 3 |
-| Connect to an ungranted host or port, use userinfo, `https`, a trailing dot, or a numeric IP form | `Denied` or `BadInput` |
+| Connect to an ungranted host or port, use userinfo, rely on a default port that isn't granted (`https://localhost/` with only `localhost:8080` granted), use a trailing dot, or use a numeric IP form | `Denied` or `BadInput` |
+| Pass `net_request` a header map that loops back on itself, points out of bounds, or holds a bad string pointer | `BadInput` after 100 nodes, or a trap |
 | Read an environment secret the manifest does not grant, while lying in the candidates | `None` |
 | Pass out-of-range pointers or lengths | trap |
 | Allocate without end; loop forever; recurse without end | traps: out of memory, time limit, stack |

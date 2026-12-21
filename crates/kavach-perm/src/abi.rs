@@ -77,6 +77,7 @@ pub const HOST_FNS: &[HostFn] = &[
         true,
     ),
     op("net_http_get", "net", "http_get", Kind::NetConnect, 2, true),
+    op("net_request", "net", "request", Kind::NetConnect, 5, true),
     op(
         "net_http_post",
         "net",

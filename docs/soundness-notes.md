@@ -159,7 +159,7 @@ Every obligation is met and has a test.
 | # | How it is met | Test |
 |---|---|---|
 | O1 | `kavach_run::run` takes a `Manifest` produced by `Manifest::parse`; the CLI and tests parse `kavach.toml` with it. | `examples.rs` runs every example from its own `kavach.toml`. |
-| O2 | `net.rs` calls `parse_url` and builds the request line and `Host` header from the parsed fields only. | `malicious.rs::network_hosts_must_match_exactly` (userinfo, `https`, trailing dot, numeric IP). |
+| O2 | `net.rs` calls `parse_url` and builds the request line and `Host` header from the parsed fields only. Guest headers are checked before they are written, so a header value can't add a header. | `malicious.rs::network_hosts_must_match_exactly` (userinfo, an ungranted default port, trailing dot, numeric IP); `https.rs::bad_methods_and_headers_are_refused_before_connecting`. |
 | O3 | `literal_resource` in codegen emits the normalised literal; the runtime rejects any `..`. | `examples.rs` (literal paths with `./`) and `malicious.rs::path_tricks_are_denied`. |
 | O4 | `Host::candidates` parses each line with `Permission::new` and keeps only those covered by a grant. | `malicious.rs::lying_candidates_cannot_widen_beyond_manifest`, `ungranted_environment_variables_are_invisible`. A mutation check that removed the filter made a test fail. |
 | O5 | `check_imports` refuses unknown modules, unknown names and host functions of ungranted kinds before instantiation; the linker defines only granted kinds. | `import_of_ungranted_kind_is_refused`, `wasi_and_unknown_imports_are_refused`, `read_grant_does_not_imply_write`. A mutation check that disabled the import check made a test fail. |

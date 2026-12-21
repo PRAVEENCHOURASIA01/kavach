@@ -70,7 +70,7 @@ pub fn explain(code: &str) -> Option<&'static str> {
             "E0311 perm.non_literal_argument\n\nPermission arguments must be string literals, for example fs.read(\"./data\"). Paths computed at run time are checked by the runtime against the literal prefixes."
         }
         "E0312" => {
-            "E0312 perm.invalid_url\n\nA literal URL is malformed or uses a forbidden feature. URLs are `http://host[:port][/path][?query]` with a lowercase scheme. Not allowed: `user@`, `#fragment`, https (not yet supported), IPv6, percent-encoding in the host, trailing dots, numeric hosts other than dotted IPv4, and backslashes, spaces, control or non-ASCII characters anywhere."
+            "E0312 perm.invalid_url\n\nA literal URL is malformed or uses a forbidden feature. URLs are `http://host[:port][/path][?query]` or `https://...` with a lowercase scheme; the default port is 80 for http and 443 for https. Not allowed: `user@`, `#fragment`, other schemes, IPv6, percent-encoding in the host, trailing dots, numeric hosts other than dotted IPv4, and backslashes, spaces, control or non-ASCII characters anywhere."
         }
         "E0401" => {
             "E0401 manifest.invalid\n\nkavach.toml is missing, is not valid TOML, or has an unknown section or key, or a value of the wrong type. It needs `[package]` with `name = \"...\"`; `[permissions]` may contain fs_read, fs_write, net_connect, env_read (lists of strings) and clock, random, stdout, stdin (true or false)."

@@ -1,7 +1,0 @@
-error[E0312]: https:// is not supported yet; only http:// URLs are allowed
- --> e0312-https.kv:2:18
-  |
-2 |     net.http_get("https://api.example.com/data")
-  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  = call chain: fetch
-

@@ -22,6 +22,7 @@ pub struct Host {
     pub alloc: Option<TypedFunc<i64, i64>>,
     pub trap: Option<String>,
     pub trace: Option<Box<dyn Write + Send>>,
+    pub tls_roots: Vec<Vec<u8>>,
 }
 
 impl Host {
@@ -64,6 +65,7 @@ impl Host {
             alloc: None,
             trap: None,
             trace: opts.trace,
+            tls_roots: opts.tls_roots,
         })
     }
 
@@ -256,36 +258,110 @@ fn outcome_of<T>(r: &Result<T, (i64, String)>) -> &'static str {
     }
 }
 
-fn http_call(c: &mut C<'_>, url: i64, body: Option<i64>, cand: i64) -> R<i64> {
-    let url = read_str(c, url)?;
-    let body = match body {
-        Some(b) => Some(read_str(c, b)?),
-        None => None,
+const MAX_REQUEST_HEADERS: usize = 100;
+
+fn read_word(c: &mut C<'_>, p: i64, index: i64) -> R<i64> {
+    let memory = c.data().memory.expect("memory");
+    let data = memory.data(&*c);
+    let at = usize::try_from(p)
+        .ok()
+        .and_then(|p| p.checked_add(8 * index as usize));
+    match at.and_then(|a| data.get(a..a.checked_add(8)?)) {
+        Some(w) => Ok(i64::from_le_bytes(w.try_into().expect("8 bytes"))),
+        None => Err(fail(c, "invalid map passed to the runtime".into())),
+    }
+}
+
+fn read_str_map(c: &mut C<'_>, root: i64) -> R<Result<Vec<(String, String)>, String>> {
+    let mut out = Vec::new();
+    let mut stack = Vec::new();
+    let mut node = root;
+    loop {
+        while node != 0 {
+            if stack.len() + out.len() > MAX_REQUEST_HEADERS {
+                return Ok(Err(format!(
+                    "a request can have at most {MAX_REQUEST_HEADERS} headers"
+                )));
+            }
+            stack.push(node);
+            node = read_word(c, node, 2)?;
+        }
+        let Some(n) = stack.pop() else {
+            return Ok(Ok(out));
+        };
+        let k = read_word(c, n, 0)?;
+        let v = read_word(c, n, 1)?;
+        out.push((read_str(c, k)?, read_str(c, v)?));
+        node = read_word(c, n, 3)?;
+    }
+}
+
+fn str_map(c: &mut C<'_>, pairs: &[(i64, i64)]) -> R<(i64, i64)> {
+    if pairs.is_empty() {
+        return Ok((0, 0));
+    }
+    let mid = pairs.len() / 2;
+    let (left, lh) = str_map(c, &pairs[..mid])?;
+    let (right, rh) = str_map(c, &pairs[mid + 1..])?;
+    let height = 1 + lh.max(rh);
+    let node = obj(c, &[pairs[mid].0, pairs[mid].1, left, right, height])?;
+    Ok((node, height))
+}
+
+struct HttpArgs {
+    op: &'static str,
+    method: Option<i64>,
+    url: i64,
+    headers: i64,
+    body: Option<i64>,
+    cand: i64,
+}
+
+fn http_call(c: &mut C<'_>, a: HttpArgs) -> R<i64> {
+    let method = match a.method {
+        Some(m) => read_str(c, m)?,
+        None if a.body.is_some() => "POST".to_string(),
+        None => "GET".to_string(),
     };
-    let cand = read_str(c, cand)?;
+    let url = read_str(c, a.url)?;
+    let headers = match read_str_map(c, a.headers)? {
+        Ok(h) => h,
+        Err(msg) => {
+            record(c, a.op, &url, "error");
+            return err(c, abi::ERR_BAD_INPUT, &msg);
+        }
+    };
+    let body = match a.body {
+        Some(b) => read_str(c, b)?,
+        None => String::new(),
+    };
+    let cand = read_str(c, a.cand)?;
     let cands = c.data().candidates(Kind::NetConnect, &cand);
-    let limits = &c.data().run_limits;
+    let h = c.data();
     let result = crate::net::request(
-        &url,
-        body.as_deref(),
-        &cands,
-        limits.http_body_bytes,
-        limits.http_timeout,
-    );
-    record(
-        c,
-        if body.is_some() {
-            "net.http_post"
-        } else {
-            "net.http_get"
+        &crate::net::Request {
+            method: &method,
+            url: &url,
+            headers: &headers,
+            body: &body,
         },
-        &url,
-        outcome_of(&result),
+        &crate::net::Settings {
+            candidates: &cands,
+            max_body: h.run_limits.http_body_bytes,
+            timeout: h.run_limits.http_timeout,
+            extra_roots: &h.tls_roots,
+        },
     );
+    record(c, a.op, &url, outcome_of(&result));
     match result {
-        Ok((status, text)) => {
-            let s = new_str(c, &text)?;
-            let r = obj(c, &[status, s])?;
+        Ok(resp) => {
+            let mut pairs = Vec::with_capacity(resp.headers.len());
+            for (k, v) in &resp.headers {
+                pairs.push((new_str(c, k)?, new_str(c, v)?));
+            }
+            let (headers, _) = str_map(c, &pairs)?;
+            let s = new_str(c, &resp.body)?;
+            let r = obj(c, &[resp.status, s, headers])?;
             ok(c, r)
         }
         Err((tag, msg)) => err(c, tag, &msg),
@@ -356,12 +432,45 @@ pub fn define(linker: &mut Linker<Host>, manifest: &Manifest) -> wasmtime::Resul
     }
     if kinds.contains(&Kind::NetConnect) {
         linker.func_wrap(m, "net_http_get", |mut c: C<'_>, u: i64, x: i64| {
-            http_call(&mut c, u, None, x)
+            let a = HttpArgs {
+                op: "net.http_get",
+                method: None,
+                url: u,
+                headers: 0,
+                body: None,
+                cand: x,
+            };
+            http_call(&mut c, a)
         })?;
         linker.func_wrap(
             m,
             "net_http_post",
-            |mut c: C<'_>, u: i64, b: i64, x: i64| http_call(&mut c, u, Some(b), x),
+            |mut c: C<'_>, u: i64, b: i64, x: i64| {
+                let a = HttpArgs {
+                    op: "net.http_post",
+                    method: None,
+                    url: u,
+                    headers: 0,
+                    body: Some(b),
+                    cand: x,
+                };
+                http_call(&mut c, a)
+            },
+        )?;
+        linker.func_wrap(
+            m,
+            "net_request",
+            |mut c: C<'_>, meth: i64, u: i64, hs: i64, b: i64, x: i64| {
+                let a = HttpArgs {
+                    op: "net.request",
+                    method: Some(meth),
+                    url: u,
+                    headers: hs,
+                    body: Some(b),
+                    cand: x,
+                };
+                http_call(&mut c, a)
+            },
         )?;
     }
     if kinds.contains(&Kind::EnvRead) {

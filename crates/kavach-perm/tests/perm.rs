@@ -137,6 +137,14 @@ fn urls_parse_strictly() {
         (u.host.as_str(), u.port, u.path_and_query.as_str()),
         ("localhost", 8080, "/a/b?c=1")
     );
+    let u = parse_url("https://api.example.com/v1?x=1").unwrap();
+    assert_eq!(
+        (u.tls, u.host.as_str(), u.port, u.path_and_query.as_str()),
+        (true, "api.example.com", 443, "/v1?x=1")
+    );
+    let u = parse_url("https://api.example.com:8443").unwrap();
+    assert_eq!((u.tls, u.port), (true, 8443));
+    assert!(!parse_url("http://api.example.com").unwrap().tls);
     let u = parse_url("http://API.Example.com").unwrap();
     assert_eq!(
         (u.host.as_str(), u.port, u.path_and_query.as_str()),
@@ -147,7 +155,8 @@ fn urls_parse_strictly() {
     let u = parse_url("http://example.com/x@y").unwrap();
     assert_eq!(u.host, "example.com");
     for bad in [
-        "https://example.com/",
+        "HTTPS://example.com/",
+        "https:/example.com/",
         "HTTP://example.com/",
         "ftp://example.com/",
         "//example.com/",

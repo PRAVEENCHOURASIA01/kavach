@@ -10,6 +10,8 @@ kavach-perm.workspace = true
 wasmtime.workspace = true
 cap-std.workspace = true
 cap-fs-ext.workspace = true
+rustls.workspace = true
+webpki-roots.workspace = true
 
 [dev-dependencies]
 wat.workspace = true
@@ -17,3 +19,4 @@ kavach-syntax.workspace = true
 kavach-check.workspace = true
 kavach-codegen.workspace = true
 toml.workspace = true
+rcgen.workspace = true

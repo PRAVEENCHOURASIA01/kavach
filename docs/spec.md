@@ -104,7 +104,7 @@ Notes on the grammar:
 | `Option<T>` | `Some(T)` or `None`. |
 | `Result<T, E>` | `Ok(T)` or `Err(E)`. |
 | `Error` | Built-in error enum used by the standard library. |
-| `HttpResponse` | Built-in struct `HttpResponse(status: Int, body: Str)`. |
+| `HttpResponse` | Built-in struct `HttpResponse(status: Int, body: Str, headers: Map<Str, Str>)`. Header names in `headers` are lowercase. |
 | user `struct` | Named product type. Fields are read with `value.field`. |
 | user `enum` | Named sum type. Variants may carry values. |
 | `type` alias | A named function type, for example `type Logger = fn(Str) -> Unit needs stdout;`. |
@@ -234,7 +234,7 @@ Details of the rules:
 
 - `resource(o, s)` depends on the operation:
   - **fs operations:** the **lexical normal form** of `s`. The literal must start with `./` or `/` or be `.`. Repeated `/` and `.` segments are removed and `..` segments are resolved lexically. A result that climbs above the root is an error (E0306).
-  - **net operations:** `s` is parsed as an `http://` URL (section 7.4). An invalid URL is an error (E0312). The resource is the URL's `host:port`.
+  - **net operations:** `s` is parsed as an `http://` or `https://` URL (section 7.4). An invalid URL is an error (E0312). The resource is the URL's `host:port`.
   - **env operations:** `s` itself.
 - **"String literal" means exactly that.** No constant folding is done. `"./data/" ++ name` is dynamic and goes through P-OpDyn. So is a parenthesised literal such as `("./x")`.
 - **E0301 for a dynamic argument** lists the bare kind, for example `fs.read`, in `missing_permissions`, because no single resource can be named.
@@ -378,6 +378,7 @@ All functions are called as `module.name(args)`. Functions with no permission co
 | `fs.remove_file(path)` | `Str -> Result<Unit, Error>` | `fs.write` | `path` |
 | `net.http_get(url)` | `Str -> Result<HttpResponse, Error>` | `net.connect` | `url` |
 | `net.http_post(url, body)` | `Str, Str -> Result<HttpResponse, Error>` | `net.connect` | `url` |
+| `net.request(method, url, headers, body)` | `Str, Str, Map<Str, Str>, Str -> Result<HttpResponse, Error>` | `net.connect` | `url` |
 | `env.get(name)` | `Str -> Option<Str>` | `env.read` | `name` |
 | `clock.now_ms()` | `-> Int`, Unix epoch milliseconds | `clock` | |
 | `clock.monotonic_ms()` | `-> Int` | `clock` | |
@@ -386,7 +387,7 @@ All functions are called as `module.name(args)`. Functions with no permission co
 | `stdin.read_line()` | `-> Option<Str>` | `stdin` | |
 | `stdin.read_all()` | `-> Str` | `stdin` | |
 
-The library deliberately leaves out: symlink creation, hard links, rename, chmod, process spawning, sockets other than HTTP, listening sockets, DNS lookups, TLS (a later phase), environment enumeration, writing environment variables, current-directory changes, and command-line arguments.
+The library deliberately leaves out: symlink creation, hard links, rename, chmod, process spawning, sockets other than HTTP, listening sockets, DNS lookups, environment enumeration, writing environment variables, current-directory changes, and command-line arguments.
 
 **`main`** has the type `fn main() -> Unit` or `fn main() -> Result<Unit, Error>`, with any `needs` clause allowed by M-Main. Exit codes:
 
@@ -472,12 +473,12 @@ The runtime never creates symlinks or hard links, and the language has no operat
 
 URL rules, applied by both the compiler (for literals) and the runtime (always):
 
-- `http://host[:port][/path][?query]`.
+- `http://host[:port][/path][?query]` or `https://host[:port][/path][?query]`.
 - `host` follows section 5.2 and is lowercased before comparison.
-- The default port is 80.
-- The scheme is exactly `http://` in lowercase.
+- The default port is 80 for `http://` and 443 for `https://`. The permission always names the port, so `https://api.example.com/v1` needs `net.connect("api.example.com:443")`.
+- The scheme is exactly `http://` or `https://` in lowercase.
 - **Rejected:**
-  - userinfo (`user@`), fragments (`#`), other schemes (including `https://` in the MVP) and IPv6 literals;
+  - userinfo (`user@`), fragments (`#`), other schemes and IPv6 literals;
   - empty hosts, percent-encoding in the host, trailing dots, and empty or out-of-range ports;
   - **anywhere in the URL:** a backslash, a space, a control character or a non-ASCII character. Some parsers treat `\` as `/`, and line breaks could inject headers.
 - A query without a path, `http://h?q`, gets the path `/`.
@@ -485,12 +486,25 @@ URL rules, applied by both the compiler (for literals) and the runtime (always):
 
 For each request:
 
-1. Parse the URL as above. A malformed URL returns `Err(BadInput(...))`.
-2. Compare `host:port` exactly against the filtered candidates. If there is no match, return `Denied`.
-3. **The runtime resolves the name itself** with the system resolver and connects to a resolved address. The guest never sees or chooses an IP.
-4. **Fixed request shape.** The runtime sends a single HTTP/1.1 request with `Host: host[:port]` and `Connection: close`. The guest cannot set other headers in the MVP.
-5. **Redirects are not followed.** A 3xx response is returned to the guest as is.
-6. **Limits:** response bodies are capped (default 16 MiB) and requests have a timeout (default 10 s). Exceeding either returns `NetError`.
+1. **Check the method and headers.** The method is one of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`, in capitals. A request has at most 100 headers. Header names must be HTTP tokens, and values must not contain control characters other than tab, so a value can't add a header or end the request early. The runtime sets `Host`, `Content-Length` and `Connection` itself and refuses them in the guest's headers, together with `Transfer-Encoding`, `TE`, `Trailer`, `Upgrade`, `Keep-Alive` and `Proxy-Connection`. A refused method or header returns `Err(BadInput(...))` before any connection is made.
+2. Parse the URL as above. A malformed URL returns `Err(BadInput(...))`.
+3. Compare `host:port` exactly against the filtered candidates. If there is no match, return `Denied`.
+4. **The runtime resolves the name itself** with the system resolver and connects to a resolved address. The guest never sees or chooses an IP. Proxy settings such as `HTTPS_PROXY` are ignored.
+5. **TLS.** For `https://` the runtime uses rustls with the Mozilla root certificates built into the binary (the `webpki-roots` crate). It checks the certificate chain and that the certificate is valid for the host. It offers TLS 1.3 and 1.2 and prefers a post-quantum hybrid key exchange. It never reads the system certificate store or variables such as `SSL_CERT_FILE`, so a run doesn't depend on how the machine is set up. A failed check returns `NetError`.
+6. **Request shape.** The runtime sends one HTTP/1.1 request with these headers:
+   - `Host: host[:port]`, with the port only when it isn't the scheme's default;
+   - `Connection: close`;
+   - `User-Agent: kavach`, unless the guest sets one;
+   - the guest's own headers.
+
+   When there is a body, or the method is `POST`, `PUT` or `PATCH`, it also adds `Content-Length` and, unless the guest sets one, `Content-Type: text/plain; charset=utf-8`. `net.http_get(url)` is `net.request("GET", url, map.empty(), "")`, and `net.http_post(url, body)` is `net.request("POST", url, map.empty(), body)`.
+7. **Response.**
+   - `status` is the status code.
+   - `body` is the body as text, with invalid UTF-8 replaced by U+FFFD. Chunked bodies are decoded. HEAD responses and 1xx, 204 and 304 responses have an empty body.
+   - `headers` maps each header name, lowercased, to its value. A header sent more than once has its values joined with `, `.
+   - A body that ends only when the connection closes is accepted over TLS only if the server ends TLS with `close_notify`. Otherwise an attacker could have cut it short, so the request returns `NetError`.
+8. **Redirects are not followed.** A 3xx response is returned to the guest as is, with its `location` header. Following it is a new request that needs its own permission.
+9. **Limits:** response bodies are capped (default 16 MiB) and requests have a timeout (default 10 s). Exceeding either returns `NetError`.
 
 Wasmtime's WASI socket check sees only IP addresses, which is why Kavach does not use WASI sockets (see [prior-art.md](prior-art.md)).
 

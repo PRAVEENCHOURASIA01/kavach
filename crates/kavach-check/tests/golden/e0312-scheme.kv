@@ -1,0 +1,5 @@
+fn fetch() -> Result<HttpResponse, Error> needs net.connect("files.example.com:21") {
+    net.request("GET", "ftp://files.example.com/report.csv", map.empty(), "")
+}
+
+fn main() -> Unit {}

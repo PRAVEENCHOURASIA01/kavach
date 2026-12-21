@@ -1,7 +1,7 @@
 use kavach_agent::prompt::{REFERENCE, system_prompt};
 use kavach_check::builtins::{MODULES, module_functions};
 
-const MANIFEST: &str = "[package]\nname = \"reference\"\n\n[permissions]\nfs_read = [\"./data\"]\nfs_write = [\"./out\"]\nstdout = true\nstdin = true\n";
+const MANIFEST: &str = "[package]\nname = \"reference\"\n\n[permissions]\nfs_read = [\"./data\"]\nfs_write = [\"./out\"]\nnet_connect = [\"api.example.com:443\"]\nstdout = true\nstdin = true\n";
 
 fn code_blocks(text: &str) -> Vec<String> {
     text.split("```kavach\n")

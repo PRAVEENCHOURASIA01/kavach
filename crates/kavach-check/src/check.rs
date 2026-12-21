@@ -1819,10 +1819,7 @@ impl Checker {
                     return self.struct_ctor(n, &fields, args, span);
                 }
                 if n == "HttpResponse" {
-                    let fields = vec![
-                        ("status".to_string(), Ty::Int),
-                        ("body".to_string(), Ty::Str),
-                    ];
+                    let fields = crate::builtins::http_response_fields();
                     return self.struct_ctor(n, &fields, args, span);
                 }
                 if let Some((ty, params)) = self.variant_info(n) {
@@ -2020,12 +2017,7 @@ impl Checker {
         let r = self.subst.resolve(&t);
         self.note_type(name.span, &r);
         let fields = match &r {
-            Ty::Named(n) if n == "HttpResponse" => {
-                vec![
-                    ("status".to_string(), Ty::Int),
-                    ("body".to_string(), Ty::Str),
-                ]
-            }
+            Ty::Named(n) if n == "HttpResponse" => crate::builtins::http_response_fields(),
             Ty::Named(n) => match self.env.structs.get(n) {
                 Some(f) => f.clone(),
                 None => Vec::new(),

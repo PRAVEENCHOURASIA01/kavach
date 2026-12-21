@@ -479,7 +479,10 @@ impl<'a> Interp<'a> {
         match v {
             Value::Struct(sname, fields) => {
                 let idx = if &**sname == "HttpResponse" {
-                    usize::from(name == "body")
+                    kavach_check::builtins::HTTP_RESPONSE_FIELDS
+                        .iter()
+                        .position(|f| *f == name)
+                        .expect("field")
                 } else {
                     self.env.structs[&**sname]
                         .iter()

@@ -1,81 +1,219 @@
 use kavach_perm::abi::{ERR_BAD_INPUT, ERR_DENIED, ERR_NET};
 use kavach_perm::parse_url;
-use std::io::{Read, Write};
+use rustls::pki_types::{CertificateDer, ServerName};
+use std::collections::BTreeMap;
+use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::Arc;
 use std::time::Duration;
 
 type Failure = (i64, String);
+
+const METHODS: &[&str] = &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+
+const MANAGED_HEADERS: &[&str] = &[
+    "host",
+    "content-length",
+    "connection",
+    "transfer-encoding",
+    "te",
+    "trailer",
+    "upgrade",
+    "keep-alive",
+    "proxy-connection",
+];
+
+pub struct Request<'a> {
+    pub method: &'a str,
+    pub url: &'a str,
+    pub headers: &'a [(String, String)],
+    pub body: &'a str,
+}
+
+pub struct Settings<'a> {
+    pub candidates: &'a [String],
+    pub max_body: usize,
+    pub timeout: Duration,
+    pub extra_roots: &'a [Vec<u8>],
+}
+
+pub struct Response {
+    pub status: i64,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+}
 
 fn net_err(e: impl std::fmt::Display) -> Failure {
     (ERR_NET, e.to_string())
 }
 
-pub fn request(
-    url: &str,
-    body: Option<&str>,
-    candidates: &[String],
-    max_body: usize,
-    timeout: Duration,
-) -> Result<(i64, String), Failure> {
-    let u = parse_url(url).map_err(|e| (ERR_BAD_INPUT, e))?;
+fn bad_input(msg: String) -> Failure {
+    (ERR_BAD_INPUT, msg)
+}
+
+fn is_token(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+}
+
+fn check_request(req: &Request) -> Result<(), Failure> {
+    if !METHODS.contains(&req.method) {
+        return Err(bad_input(format!(
+            "`{}` is not a supported HTTP method; use one of {}",
+            req.method,
+            METHODS.join(", ")
+        )));
+    }
+    for (name, value) in req.headers {
+        if !is_token(name) {
+            return Err(bad_input(format!(
+                "`{name}` is not a valid HTTP header name"
+            )));
+        }
+        if MANAGED_HEADERS.contains(&name.to_ascii_lowercase().as_str()) {
+            return Err(bad_input(format!(
+                "the runtime sets the `{name}` header itself; leave it out"
+            )));
+        }
+        if value.chars().any(|c| c.is_control() && c != '\t') {
+            return Err(bad_input(format!(
+                "the value of header `{name}` contains a control character"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn connect(host: &str, port: u16, timeout: Duration) -> Result<TcpStream, Failure> {
+    let addrs = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| net_err(format!("cannot resolve {host}: {e}")))?;
+    let mut last = String::from("no addresses");
+    for a in addrs {
+        match TcpStream::connect_timeout(&a, timeout) {
+            Ok(s) => {
+                s.set_read_timeout(Some(timeout)).map_err(net_err)?;
+                s.set_write_timeout(Some(timeout)).map_err(net_err)?;
+                return Ok(s);
+            }
+            Err(e) => last = e.to_string(),
+        }
+    }
+    Err(net_err(format!("cannot connect to {host}:{port}: {last}")))
+}
+
+fn tls_config(extra_roots: &[Vec<u8>]) -> Result<Arc<rustls::ClientConfig>, Failure> {
+    let mut roots =
+        rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    for der in extra_roots {
+        roots
+            .add(CertificateDer::from(der.clone()))
+            .map_err(|e| net_err(format!("unusable extra root certificate: {e}")))?;
+    }
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(net_err)?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    Ok(Arc::new(config))
+}
+
+fn exchange<S: Read + Write>(
+    s: &mut S,
+    wire: &[u8],
+    limit: usize,
+) -> std::io::Result<(Vec<u8>, bool)> {
+    s.write_all(wire)?;
+    s.flush()?;
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        match s.read(&mut buf) {
+            Ok(0) => return Ok((raw, true)),
+            Ok(n) => {
+                raw.extend_from_slice(&buf[..n]);
+                if raw.len() > limit {
+                    return Err(std::io::Error::other("response is larger than the limit"));
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == ErrorKind::UnexpectedEof && !raw.is_empty() => {
+                return Ok((raw, false));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+pub fn request(req: &Request, set: &Settings) -> Result<Response, Failure> {
+    check_request(req)?;
+    let u = parse_url(req.url).map_err(bad_input)?;
     let host_port = format!("{}:{}", u.host, u.port);
-    if !candidates.iter().any(|c| c == &host_port) {
+    if !set.candidates.iter().any(|c| c == &host_port) {
         return Err((
             ERR_DENIED,
             format!("net.connect {host_port} is not permitted"),
         ));
     }
-    let addrs = (u.host.as_str(), u.port)
-        .to_socket_addrs()
-        .map_err(|e| net_err(format!("cannot resolve {}: {e}", u.host)))?;
-    let mut stream = None;
-    let mut last = String::from("no addresses");
-    for a in addrs {
-        match TcpStream::connect_timeout(&a, timeout) {
-            Ok(s) => {
-                stream = Some(s);
-                break;
-            }
-            Err(e) => last = e.to_string(),
-        }
-    }
-    let mut stream =
-        stream.ok_or_else(|| net_err(format!("cannot connect to {host_port}: {last}")))?;
-    stream.set_read_timeout(Some(timeout)).map_err(net_err)?;
-    stream.set_write_timeout(Some(timeout)).map_err(net_err)?;
-    let host_header = if u.port == 80 {
+    let default_port = if u.tls { 443 } else { 80 };
+    let host_header = if u.port == default_port {
         u.host.clone()
     } else {
         host_port.clone()
     };
-    let mut req = match body {
-        None => format!("GET {} HTTP/1.1\r\n", u.path_and_query),
-        Some(b) => format!(
-            "POST {} HTTP/1.1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\n",
-            u.path_and_query,
-            b.len()
-        ),
+    let given = |name: &str| {
+        req.headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case(name))
     };
-    req.push_str(&format!(
-        "Host: {host_header}\r\nConnection: close\r\nUser-Agent: kavach\r\n\r\n"
-    ));
-    if let Some(b) = body {
-        req.push_str(b);
+    let mut head = format!(
+        "{} {} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n",
+        req.method, u.path_and_query
+    );
+    if !given("user-agent") {
+        head.push_str("User-Agent: kavach\r\n");
     }
-    stream.write_all(req.as_bytes()).map_err(net_err)?;
-    let limit = (max_body + 64 * 1024) as u64;
-    let mut raw = Vec::new();
-    stream
-        .take(limit + 1)
-        .read_to_end(&mut raw)
-        .map_err(net_err)?;
-    if raw.len() as u64 > limit {
-        return Err(net_err("response is larger than the limit"));
+    let sends_body = !req.body.is_empty() || matches!(req.method, "POST" | "PUT" | "PATCH");
+    if sends_body {
+        if !given("content-type") {
+            head.push_str("Content-Type: text/plain; charset=utf-8\r\n");
+        }
+        head.push_str(&format!("Content-Length: {}\r\n", req.body.len()));
     }
-    parse_response(&raw, max_body)
+    for (k, v) in req.headers {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    head.push_str("\r\n");
+    let mut wire = head.into_bytes();
+    if sends_body {
+        wire.extend_from_slice(req.body.as_bytes());
+    }
+    let limit = set.max_body + 64 * 1024;
+    let mut tcp = connect(&u.host, u.port, set.timeout)?;
+    let (raw, clean) = if u.tls {
+        let name = ServerName::try_from(u.host.clone())
+            .map_err(|_| net_err(format!("`{}` cannot be used as a TLS server name", u.host)))?;
+        let conn =
+            rustls::ClientConnection::new(tls_config(set.extra_roots)?, name).map_err(net_err)?;
+        let mut tls = rustls::StreamOwned::new(conn, tcp);
+        exchange(&mut tls, &wire, limit)
+            .map_err(|e| net_err(format!("HTTPS request to {host_port} failed: {e}")))?
+    } else {
+        exchange(&mut tcp, &wire, limit).map_err(net_err)?
+    };
+    parse_response(&raw, set.max_body, req.method == "HEAD", clean)
 }
 
-fn parse_response(raw: &[u8], max_body: usize) -> Result<(i64, String), Failure> {
+fn parse_response(
+    raw: &[u8],
+    max_body: usize,
+    head_only: bool,
+    clean: bool,
+) -> Result<Response, Failure> {
     let split = raw
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
@@ -94,36 +232,54 @@ fn parse_response(raw: &[u8], max_body: usize) -> Result<(i64, String), Failure>
         .and_then(|s| s.parse().ok())
         .filter(|s| (100..=999).contains(s))
         .ok_or_else(|| net_err("malformed HTTP status code"))?;
+    let mut headers: BTreeMap<String, String> = BTreeMap::new();
     let mut chunked = false;
     let mut length = None;
     for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            let k = k.trim().to_ascii_lowercase();
-            let v = v.trim();
-            if k == "transfer-encoding" && v.to_ascii_lowercase().contains("chunked") {
-                chunked = true;
-            } else if k == "content-length" {
-                length = Some(
-                    v.parse::<usize>()
-                        .map_err(|_| net_err("bad Content-Length"))?,
-                );
-            }
+        let Some((k, v)) = line.split_once(':') else {
+            continue;
+        };
+        let (k, v) = (k.trim().to_ascii_lowercase(), v.trim());
+        if k == "transfer-encoding" && v.to_ascii_lowercase().contains("chunked") {
+            chunked = true;
+        } else if k == "content-length" {
+            length = Some(
+                v.parse::<usize>()
+                    .map_err(|_| net_err("bad Content-Length"))?,
+            );
         }
+        headers
+            .entry(k)
+            .and_modify(|e| {
+                e.push_str(", ");
+                e.push_str(v);
+            })
+            .or_insert_with(|| v.to_string());
     }
-    let body = if chunked {
+    let body = if head_only || status == 204 || status == 304 || (100..200).contains(&status) {
+        Vec::new()
+    } else if chunked {
         dechunk(rest)?
     } else if let Some(n) = length {
         if rest.len() < n {
             return Err(net_err("response body is shorter than its Content-Length"));
         }
         rest[..n].to_vec()
-    } else {
+    } else if clean {
         rest.to_vec()
+    } else {
+        return Err(net_err(
+            "the server closed the connection without ending TLS properly, so the response may be cut short",
+        ));
     };
     if body.len() > max_body {
         return Err(net_err("response is larger than the limit"));
     }
-    Ok((status, String::from_utf8_lossy(&body).into_owned()))
+    Ok(Response {
+        status,
+        headers: headers.into_iter().collect(),
+        body: String::from_utf8_lossy(&body).into_owned(),
+    })
 }
 
 fn dechunk(mut data: &[u8]) -> Result<Vec<u8>, Failure> {

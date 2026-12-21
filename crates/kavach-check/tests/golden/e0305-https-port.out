@@ -1,0 +1,9 @@
+error[E0305]: this needs net.connect("api.example.com:443"), but fetch declares only net.connect("api.example.com:80")
+ --> e0305-https-port.kv:2:18
+  |
+2 |     net.http_get("https://api.example.com/data")
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = call chain: fetch
+  = missing: net.connect("api.example.com:443")
+  = help: use a URL covered by the needs clause of fetch, or add `net.connect("api.example.com:443")` to it
+

@@ -673,7 +673,10 @@ impl<'a> Gen<'a> {
             panic!("no struct type recorded for field {}", name.text);
         };
         if s == "HttpResponse" {
-            return u32::from(name.text == "body");
+            return kavach_check::builtins::HTTP_RESPONSE_FIELDS
+                .iter()
+                .position(|f| *f == name.text)
+                .expect("HttpResponse field") as u32;
         }
         self.env.structs[s]
             .iter()

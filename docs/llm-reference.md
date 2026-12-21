@@ -59,7 +59,7 @@ fn main() -> Unit needs stdout {
 
 ## Types
 
-`Int` (64-bit, overflow traps), `Dec` (exact decimal such as `12.50`; use it for money and anything with a decimal point), `Json` (any JSON value, used only through the `json` functions), `Date` (a calendar date such as 2024-03-15), `Bool`, `Str`, `Unit` (value `()`), `List<T>`, `Map<K, V>` (K is `Int`, `Str` or `Date`, keys sorted), `Option<T>` (`Some(x)`, `None`), `Result<T, E>` (`Ok(x)`, `Err(e)`), `HttpResponse` (fields `status: Int`, `body: Str`).
+`Int` (64-bit, overflow traps), `Dec` (exact decimal such as `12.50`; use it for money and anything with a decimal point), `Json` (any JSON value, used only through the `json` functions), `Date` (a calendar date such as 2024-03-15), `Bool`, `Str`, `Unit` (value `()`), `List<T>`, `Map<K, V>` (K is `Int`, `Str` or `Date`, keys sorted), `Option<T>` (`Some(x)`, `None`), `Result<T, E>` (`Ok(x)`, `Err(e)`), `HttpResponse` (fields `status: Int`, `body: Str`, `headers: Map<Str, Str>` with lowercase names).
 
 The built-in `Error` is `NotFound(Str) | Denied(Str) | IoError(Str) | NetError(Str) | BadInput(Str)`.
 
@@ -142,7 +142,7 @@ With permissions:
 
 - `fs.read_text(path) -> Result<Str, Error>`, `fs.exists(path) -> Result<Bool, Error>`, `fs.is_dir(path) -> Result<Bool, Error>`, `fs.list_dir(path) -> Result<List<Str>, Error>`: need `fs.read`
 - `fs.write_text(path, s)`, `fs.append_text(path, s)`, `fs.create_dir(path)`, `fs.remove_file(path)`, each `-> Result<Unit, Error>`: need `fs.write`
-- `net.http_get(url)`, `net.http_post(url, body)`, each `-> Result<HttpResponse, Error>`: need `net.connect("host:port")`; URLs are `http://host:port/path` only
+- `net.http_get(url)`, `net.http_post(url, body)`, `net.request(method, url, headers, body)` (method such as `"PUT"`, headers a `Map<Str, Str>`), each `-> Result<HttpResponse, Error>`: need `net.connect("host:port")`. `https://host/path` uses port 443 and `http://` port 80 unless the URL names one. Redirects are not followed.
 - `env.get(name) -> Option<Str>`: needs `env.read("NAME")`
 - `clock.now_ms() -> Int`, `clock.monotonic_ms() -> Int`: need `clock`
 - `random.int(lo, hi) -> Int` (inclusive): needs `random`
@@ -166,6 +166,17 @@ fn order_json(id: Int, total: Dec) -> Str {
     o = map.set(o, "id", json.int(id));
     o = map.set(o, "total", json.dec(total));
     json.to_str(json.object(o))
+}
+
+fn create_item(token: Str, item: Json) -> Result<Json, Error> needs net.connect("api.example.com:443") {
+    var headers: Map<Str, Str> = map.empty();
+    headers = map.set(headers, "Authorization", "Bearer " ++ token);
+    headers = map.set(headers, "Content-Type", "application/json");
+    let resp = net.request("POST", "https://api.example.com/v1/items", headers, json.to_str(item))?;
+    if resp.status != 201 {
+        return Err(NetError("status " ++ int.to_str(resp.status) ++ ": " ++ resp.body));
+    }
+    json.parse(resp.body)
 }
 
 fn days_late(due: Str, paid_at: Str) -> Result<Int, Error> {

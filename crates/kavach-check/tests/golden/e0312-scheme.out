@@ -1,0 +1,7 @@
+error[E0312]: URL "ftp://files.example.com/report.csv" must start with `http://` or `https://`
+ --> e0312-scheme.kv:2:24
+  |
+2 |     net.request("GET", "ftp://files.example.com/report.csv", map.empty(), "")
+  |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = call chain: fetch
+

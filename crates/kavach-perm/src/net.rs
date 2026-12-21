@@ -2,6 +2,7 @@ use crate::{ErrorClass, PermError, quote};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Url {
+    pub tls: bool,
     pub host: String,
     pub port: u16,
     pub path_and_query: String,
@@ -109,14 +110,19 @@ pub fn parse_url(s: &str) -> Result<Url, String> {
         };
         return Err(format!("URL {} contains {what}", quote(s)));
     }
-    let Some(rest) = s.strip_prefix("http://") else {
-        if s.to_ascii_lowercase().starts_with("https://") {
-            return Err("https:// is not supported yet; only http:// URLs are allowed".to_string());
+    let (tls, rest) = if let Some(r) = s.strip_prefix("https://") {
+        (true, r)
+    } else if let Some(r) = s.strip_prefix("http://") {
+        (false, r)
+    } else {
+        let lower = s.to_ascii_lowercase();
+        if lower.starts_with("https://") || lower.starts_with("http://") {
+            return Err("write the scheme in lowercase: `http://` or `https://`".to_string());
         }
-        if s.to_ascii_lowercase().starts_with("http://") {
-            return Err("write the scheme in lowercase: `http://`".to_string());
-        }
-        return Err(format!("URL {} must start with `http://`", quote(s)));
+        return Err(format!(
+            "URL {} must start with `http://` or `https://`",
+            quote(s)
+        ));
     };
     if s.contains('#') {
         return Err("URL fragments (`#...`) are not allowed".to_string());
@@ -134,7 +140,7 @@ pub fn parse_url(s: &str) -> Result<Url, String> {
     }
     let (host, port) = match authority.rsplit_once(':') {
         Some((h, p)) => (h, parse_port(p)?),
-        None => (authority, 80),
+        None => (authority, if tls { 443 } else { 80 }),
     };
     let host = host.to_ascii_lowercase();
     check_host(&host)?;
@@ -146,6 +152,7 @@ pub fn parse_url(s: &str) -> Result<Url, String> {
         tail.to_string()
     };
     Ok(Url {
+        tls,
         host,
         port,
         path_and_query,

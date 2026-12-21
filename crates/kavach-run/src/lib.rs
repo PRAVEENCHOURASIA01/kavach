@@ -43,6 +43,7 @@ pub struct Options {
     pub stdin: Box<dyn BufRead + Send>,
     pub env: Vec<(String, String)>,
     pub trace: Option<Box<dyn Write + Send>>,
+    pub tls_roots: Vec<Vec<u8>>,
 }
 
 impl Options {
@@ -55,6 +56,7 @@ impl Options {
             stdin: Box::new(std::io::BufReader::new(std::io::stdin())),
             env: std::env::vars().collect(),
             trace: None,
+            tls_roots: Vec::new(),
         }
     }
 }
