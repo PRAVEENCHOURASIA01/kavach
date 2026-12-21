@@ -21,6 +21,7 @@ pub struct Host {
     pub memory: Option<Memory>,
     pub alloc: Option<TypedFunc<i64, i64>>,
     pub trap: Option<String>,
+    pub trace: Option<Box<dyn Write + Send>>,
 }
 
 impl Host {
@@ -62,6 +63,7 @@ impl Host {
             memory: None,
             alloc: None,
             trap: None,
+            trace: opts.trace,
         })
     }
 
@@ -200,6 +202,7 @@ fn fs_call(c: &mut C<'_>, kind: Kind, op: FsOp, path: i64, data: Option<i64>, ca
     let cand = read_str(c, cand)?;
     let cands = c.data().candidates(kind, &cand);
     let result = crate::fs::perform(&c.data().fs, kind, op, &path, &cands, data.as_deref());
+    record(c, op.name(), &path, outcome_of(&result));
     match result {
         Ok(FsValue::Unit) => ok(c, 0),
         Ok(FsValue::Bool(b)) => ok(c, i64::from(b)),
@@ -212,6 +215,40 @@ fn fs_call(c: &mut C<'_>, kind: Kind, op: FsOp, path: i64, data: Option<i64>, ca
             ok(c, l)
         }
         Err((tag, msg)) => err(c, tag, &msg),
+    }
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn record(c: &mut C<'_>, op: &str, resource: &str, outcome: &str) {
+    if let Some(t) = c.data_mut().trace.as_mut() {
+        let _ = writeln!(
+            t,
+            "{{\"op\":{},\"resource\":{},\"result\":{}}}",
+            json_escape(op),
+            json_escape(resource),
+            json_escape(outcome)
+        );
+    }
+}
+
+fn outcome_of<T>(r: &Result<T, (i64, String)>) -> &'static str {
+    match r {
+        Ok(_) => "ok",
+        Err((tag, _)) if *tag == abi::ERR_DENIED => "denied",
+        Err(_) => "error",
     }
 }
 
@@ -230,6 +267,16 @@ fn http_call(c: &mut C<'_>, url: i64, body: Option<i64>, cand: i64) -> R<i64> {
         &cands,
         limits.http_body_bytes,
         limits.http_timeout,
+    );
+    record(
+        c,
+        if body.is_some() {
+            "net.http_post"
+        } else {
+            "net.http_get"
+        },
+        &url,
+        outcome_of(&result),
     );
     match result {
         Ok((status, text)) => {
@@ -318,7 +365,14 @@ pub fn define(linker: &mut Linker<Host>, manifest: &Manifest) -> wasmtime::Resul
             let name = read_str(&mut c, n)?;
             let cand = read_str(&mut c, x)?;
             let allowed = c.data().candidates(Kind::EnvRead, &cand);
-            let value = if allowed.contains(&name) {
+            let permitted = allowed.contains(&name);
+            record(
+                &mut c,
+                "env.get",
+                &name,
+                if permitted { "ok" } else { "denied" },
+            );
+            let value = if permitted {
                 c.data().env.get(&name).cloned()
             } else {
                 None

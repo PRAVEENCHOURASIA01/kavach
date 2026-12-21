@@ -19,7 +19,7 @@ pub enum FsOp {
 }
 
 impl FsOp {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             FsOp::ReadText => "fs.read_text",
             FsOp::Exists => "fs.exists",

@@ -42,6 +42,7 @@ pub struct Options {
     pub stdout: Box<dyn Write + Send>,
     pub stdin: Box<dyn BufRead + Send>,
     pub env: Vec<(String, String)>,
+    pub trace: Option<Box<dyn Write + Send>>,
 }
 
 impl Options {
@@ -53,6 +54,7 @@ impl Options {
             stdout: Box::new(std::io::stdout()),
             stdin: Box::new(std::io::BufReader::new(std::io::stdin())),
             env: std::env::vars().collect(),
+            trace: None,
         }
     }
 }

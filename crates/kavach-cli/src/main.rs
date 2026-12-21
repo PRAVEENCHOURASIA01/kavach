@@ -193,6 +193,19 @@ fn run(args: &[String]) -> ExitCode {
     };
     let mut opts = kavach_run::Options::new(&compiled.root);
     opts.seed = seed;
+    if let Some(path) = std::env::var_os("KAVACH_TRACE") {
+        match std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
+            Ok(f) => opts.trace = Some(Box::new(f)),
+            Err(e) => {
+                eprintln!("kavach: cannot open KAVACH_TRACE file: {e}");
+                return ExitCode::from(64);
+            }
+        }
+    }
     let outcome = kavach_run::run(&compiled.wasm, &compiled.manifest, opts);
     if let Some(m) = outcome.message() {
         eprintln!("{m}");
