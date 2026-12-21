@@ -3,6 +3,7 @@ use kavach_perm::Kind;
 
 pub const MODULES: &[&str] = &[
     "fs", "net", "env", "clock", "random", "stdout", "stdin", "str", "list", "map", "int", "dec",
+    "csv",
 ];
 
 pub const BUILTIN_TYPES: &[&str] = &[
@@ -61,6 +62,7 @@ pub fn module_functions(module: &str) -> &'static [&'static str] {
         "dec" => &[
             "parse", "to_str", "from_int", "to_int", "round", "div", "abs",
         ],
+        "csv" => &["parse", "parse_sep", "records", "records_sep", "to_str"],
         "list" => &["len", "get", "push", "concat", "range", "sort", "reverse"],
         "map" => &["empty", "get", "set", "has", "remove", "keys"],
         "fs" => &[
@@ -124,6 +126,11 @@ pub fn lookup(module: &str, name: &str, subst: &mut Subst) -> Option<BuiltinSig>
         ("dec", "round") => sig(vec![Ty::dec(), Int], Ty::dec()),
         ("dec", "div") => sig(vec![Ty::dec(), Ty::dec(), Int], Ty::dec()),
         ("dec", "abs") => sig(vec![Ty::dec()], Ty::dec()),
+        ("csv", "parse") => sig(vec![Str], io(Ty::list(Ty::list(Str)))),
+        ("csv", "parse_sep") => sig(vec![Str, Str], io(Ty::list(Ty::list(Str)))),
+        ("csv", "records") => sig(vec![Str], io(Ty::list(Ty::map(Str, Str)))),
+        ("csv", "records_sep") => sig(vec![Str, Str], io(Ty::list(Ty::map(Str, Str)))),
+        ("csv", "to_str") => sig(vec![Ty::list(Ty::list(Str))], Str),
         ("list", _) => {
             let t = subst.fresh();
             match name {

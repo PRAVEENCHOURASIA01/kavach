@@ -159,7 +159,7 @@ Each module is written in WAT by hand and handed to `kavach_run::run` directly, 
 
 ### Standard library cross-checks
 
-`stdlib.rs` runs each program twice: compiled to WebAssembly, and in the interpreter, whose library is written independently. Both must print exactly the expected output, traps included. For decimals it covers places, rounding, division, comparison, parsing edge cases and every trap, plus 720 seeded random operations on which the two implementations must agree.
+`stdlib.rs` runs each program twice: compiled to WebAssembly, and in the interpreter, whose library is written independently. Both must print exactly the expected output, traps included. For decimals it covers places, rounding, division, comparison, parsing edge cases and every trap, plus 720 seeded random operations on which the two implementations must agree. For CSV it covers quoting, line endings, blank lines, separators, records and their errors, and writing; 400 random texts are read by both parsers, each twice, and 200 random tables are written and read back.
 
 ### Differential testing
 

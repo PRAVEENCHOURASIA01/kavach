@@ -20,7 +20,7 @@ Version: draft 0 (Phase 0). This document is normative for the compiler and runt
   - `TYPE_IDENT` = `[A-Z][A-Za-z0-9]*` for types, enum variants and type aliases.
   Using the wrong case for a declaration is an error (E0103).
 - **Keywords:** `fn struct enum type const let var if else match while for in return break continue needs and or not true false`.
-- **Reserved module names:** `fs net env clock random stdout stdin str list map int dec`. They cannot be used as identifiers.
+- **Reserved module names:** `fs net env clock random stdout stdin str list map int dec csv`. They cannot be used as identifiers.
 - **Literals:**
   - Integers: decimal only, `0` or `[1-9][0-9]*`. Negative numbers use unary `-`. A literal outside the i64 range is an error.
   - Decimals: an integer part, `.`, and at least one digit, such as `12.50` or `0.08`. The integer part follows the integer rules, so `01.5` is an error. At most 18 digits may follow the point, and at most 38 digits in all. A decimal keeps the places it was written with: `1.50` has two.
@@ -319,6 +319,11 @@ All functions are called as `module.name(args)`. Functions with no permission co
 | `dec.round(d, places)` | `Dec, Int -> Dec` | | |
 | `dec.div(a, b, places)` | `Dec, Dec, Int -> Dec` | | |
 | `dec.abs(d)` | `Dec -> Dec` | | |
+| `csv.parse(text)` | `Str -> Result<List<List<Str>>, Error>` | | |
+| `csv.parse_sep(text, sep)` | `Str, Str -> Result<List<List<Str>>, Error>` | | |
+| `csv.records(text)` | `Str -> Result<List<Map<Str, Str>>, Error>`, one map per row after the header | | |
+| `csv.records_sep(text, sep)` | `Str, Str -> Result<List<Map<Str, Str>>, Error>` | | |
+| `csv.to_str(rows)` | `List<List<Str>> -> Str` | | |
 | `list.len(xs)` | `List<T> -> Int` | | |
 | `list.get(xs, i)` | `List<T>, Int -> Option<T>` | | |
 | `list.push(xs, x)` | `List<T>, T -> List<T>` | | |
@@ -375,6 +380,10 @@ The library deliberately leaves out: symlink creation, hard links, rename, chmod
 - **Decimal places.** `a + b` and `a - b` have as many places as the operand with more. `a * b` has the sum of the operands' places; if that is more than 18, the product is rounded to 18.
 - **Decimal rounding** is half away from zero: `2.5` rounds to `3` and `-2.5` to `-3`. `dec.round(d, places)` gives exactly `places` places, adding zeros if needed, so `dec.round(12.0, 2)` is `12.00`. `dec.div(a, b, places)` gives the quotient rounded to exactly `places` places. `places` must be from 0 to 18.
 - **`dec.to_str`** writes plain notation with the value's places and no exponent, such as `-0.50`. Zero has no sign.
+- **`csv.parse`** reads RFC 4180 text. Fields are separated by `,` and rows end with `\n` or `\r\n`. A field in double quotes may hold separators and line breaks, and `""` inside it stands for one quote. Blank lines are skipped, a leading byte-order mark is dropped, and rows may have different numbers of fields. It is lenient where files often break the RFC: a quote inside an unquoted field is kept, and text after a closing quote is added to the field. An unclosed quote fails with `BadInput("csv: unterminated quote starting on line N")`.
+- **`csv.parse_sep` and `csv.records_sep`** take the separator as a one-character string, such as `";"` or `"\t"`. It must be ASCII and not a quote or a line break; anything else fails with `BadInput`.
+- **`csv.records`** takes the first row as the field names and returns one map per later row. It fails with `BadInput` when a row has a different number of fields from the header, naming the line, or when the header repeats a name. Values stay text: convert them with `int.parse` or `dec.parse`.
+- **`csv.to_str`** writes each row followed by `\n`, with fields separated by `,`. It quotes a field that contains `,`, `"`, `\r` or `\n`, doubling its quotes, and a row made of one empty field, so `csv.parse` reads back the same rows. A row with no fields is written as an empty line, which `csv.parse` skips.
 - **`dec.parse`** accepts an optional `+` or `-`, digits with at most one `.` and at least one digit (`.5` and `5.` are allowed), and an optional exponent such as `e3` or `E-2`. There must be no spaces or thousands separators. The places are those written, adjusted by the exponent: `2.5E-3` is `0.0025` and `1.000e2` is `100.0`. It fails with `BadInput("invalid decimal: <s>")` for anything else, or when the value would need more than 18 places or 38 digits.
 
 ## 7. Runtime enforcement

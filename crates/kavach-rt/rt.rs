@@ -925,3 +925,191 @@ pub extern "C" fn dec_parse(s: i64) -> i64 {
     }
 }
 
+
+fn ok_v(v: i64) -> i64 {
+    obj(&[0, v])
+}
+
+fn bad_input(msg: i64) -> i64 {
+    obj(&[1, obj(&[4, msg])])
+}
+
+fn csv_line_end(t: &[u8], i: usize) -> usize {
+    if t[i] == b'\n' {
+        1
+    } else if t[i] == b'\r' && i + 1 < t.len() && t[i + 1] == b'\n' {
+        2
+    } else {
+        0
+    }
+}
+
+fn csv_table(t: &[u8], sep: u8) -> Result<(i64, i64), i64> {
+    let t = t.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(t);
+    let (mut rows, mut starts) = (list_new(0), list_new(0));
+    let (mut i, mut line) = (0usize, 1i64);
+    while i < t.len() {
+        let end = csv_line_end(t, i);
+        if end > 0 {
+            i += end;
+            line += 1;
+            continue;
+        }
+        starts = list_push(starts, line);
+        let mut row = list_new(0);
+        loop {
+            let mut f = StrBuilder::new(16);
+            if i < t.len() && t[i] == b'"' {
+                let quote_line = line;
+                i += 1;
+                loop {
+                    if i >= t.len() {
+                        let mut m = StrBuilder::new(48);
+                        let _ = write!(m, "csv: unterminated quote starting on line {quote_line}");
+                        return Err(bad_input(m.finish()));
+                    }
+                    if t[i] == b'"' {
+                        if i + 1 < t.len() && t[i + 1] == b'"' {
+                            f.push(b"\"");
+                            i += 2;
+                            continue;
+                        }
+                        i += 1;
+                        break;
+                    }
+                    if t[i] == b'\n' {
+                        line += 1;
+                    }
+                    f.push(&t[i..i + 1]);
+                    i += 1;
+                }
+            }
+            let start = i;
+            while i < t.len() && t[i] != sep && csv_line_end(t, i) == 0 {
+                i += 1;
+            }
+            f.push(&t[start..i]);
+            row = list_push(row, f.finish());
+            if i < t.len() && t[i] == sep {
+                i += 1;
+                continue;
+            }
+            if i < t.len() {
+                i += csv_line_end(t, i);
+                line += 1;
+            }
+            break;
+        }
+        rows = list_push(rows, row);
+    }
+    Ok((rows, starts))
+}
+
+fn csv_result(t: &[u8], sep: u8) -> i64 {
+    match csv_table(t, sep) {
+        Ok((rows, _)) => ok_v(rows),
+        Err(e) => e,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn csv_parse(s: i64) -> i64 {
+    csv_result(bytes(s), b',')
+}
+
+fn csv_sep(sep: i64) -> Result<u8, i64> {
+    match bytes(sep) {
+        [c] if c.is_ascii() && !matches!(c, b'"' | b'\r' | b'\n') => Ok(*c),
+        _ => Err(bad_input(new_str(&[
+            b"csv: the separator must be one ASCII character other than a quote or a line break",
+        ]))),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn csv_parse_sep(s: i64, sep: i64) -> i64 {
+    match csv_sep(sep) {
+        Ok(c) => csv_result(bytes(s), c),
+        Err(e) => e,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn csv_records(s: i64) -> i64 {
+    csv_records_of(bytes(s), b',')
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn csv_records_sep(s: i64, sep: i64) -> i64 {
+    match csv_sep(sep) {
+        Ok(c) => csv_records_of(bytes(s), c),
+        Err(e) => e,
+    }
+}
+
+fn csv_records_of(t: &[u8], sep: u8) -> i64 {
+    let (rows, starts) = match csv_table(t, sep) {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    let mut out = list_new(0);
+    if list_len(rows) == 0 {
+        return ok_v(out);
+    }
+    let header = list_at(rows, 0);
+    let names = elems(header);
+    for (j, name) in names.iter().enumerate() {
+        if names[..j].iter().any(|n| bytes(*n) == bytes(*name)) {
+            return bad_input(new_str(&[b"csv: the header has `", bytes(*name), b"` twice"]));
+        }
+    }
+    for r in 1..list_len(rows) {
+        let row = list_at(rows, r);
+        if list_len(row) != list_len(header) {
+            let mut m = StrBuilder::new(64);
+            let n = list_len(row);
+            let _ = write!(
+                m,
+                "csv: line {} has {} field{}, but the header has {}",
+                list_at(starts, r),
+                n,
+                if n == 1 { "" } else { "s" },
+                list_len(header)
+            );
+            return bad_input(m.finish());
+        }
+        let mut rec = 0;
+        for (j, v) in elems(row).iter().enumerate() {
+            rec = map_set(rec, names[j], *v, 1);
+        }
+        out = list_push(out, rec);
+    }
+    ok_v(out)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn csv_to_str(rows: i64) -> i64 {
+    let mut out = StrBuilder::new(64);
+    for row in elems(rows).iter() {
+        let fields = elems(*row);
+        for (j, f) in fields.iter().enumerate() {
+            if j > 0 {
+                out.push(b",");
+            }
+            let b2 = bytes(*f);
+            let quote = b2.iter().any(|c| matches!(c, b',' | b'"' | b'\n' | b'\r'))
+                || (b2.is_empty() && fields.len() == 1);
+            if quote {
+                out.push(b"\"");
+                for c in b2 {
+                    out.push(if *c == b'"' { b"\"\"" } else { core::slice::from_ref(c) });
+                }
+                out.push(b"\"");
+            } else {
+                out.push(b2);
+            }
+        }
+        out.push(b"\n");
+    }
+    out.finish()
+}

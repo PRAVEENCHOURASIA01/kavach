@@ -174,6 +174,11 @@ pub const RT_FNS: &[(&str, usize)] = &[
     ("dec_round", 2),
     ("dec_div", 3),
     ("dec_abs", 1),
+    ("csv_parse", 1),
+    ("csv_parse_sep", 2),
+    ("csv_records", 1),
+    ("csv_records_sep", 2),
+    ("csv_to_str", 1),
 ];
 
 pub fn candidate_text(entries: &[String]) -> String {

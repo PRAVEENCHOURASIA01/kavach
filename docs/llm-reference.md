@@ -126,6 +126,7 @@ Pure (no permission):
 - `str.split(s, sep) -> List<Str>`, `str.lines(s) -> List<Str>`, `str.words(s) -> List<Str>`, `str.join(xs, sep) -> Str`
 - `str.trim(s)`, `str.upper(s)`, `str.lower(s)`, `str.slice(s, from, to) -> Option<Str>`
 - `int.to_str(n) -> Str`, `int.parse(s) -> Result<Int, Error>`
+- `csv.parse(text) -> Result<List<List<Str>>, Error>`, `csv.records(text) -> Result<List<Map<Str, Str>>, Error>` (the header row gives the keys), `csv.parse_sep(text, ";")`, `csv.records_sep(text, "\t")`, `csv.to_str(rows) -> Str` (quotes fields as needed)
 - `dec.parse(s) -> Result<Dec, Error>` (accepts `12.50`, `-3`, `1e3`; no spaces), `dec.to_str(d) -> Str`, `dec.from_int(n) -> Dec`, `dec.to_int(d) -> Int` (drops the decimals), `dec.round(d, places) -> Dec` (half away from zero), `dec.div(a, b, places) -> Dec`, `dec.abs(d)`
 - `list.len(xs)`, `list.get(xs, i) -> Option<T>`, `list.push(xs, x) -> List<T>` (returns a new list), `list.concat(a, b)`, `list.range(from, to)` (excludes `to`), `list.sort(xs)` (Int, Str or Dec), `list.reverse(xs)`
 - `map.empty()`, `map.get(m, k) -> Option<V>`, `map.set(m, k, v) -> Map` (returns a new map), `map.has(m, k) -> Bool`, `map.remove(m, k)`, `map.keys(m) -> List<K>`
@@ -146,10 +147,18 @@ With permissions:
 ## Common patterns
 
 ```kavach
-fn total(amounts: List<Str>) -> Result<Dec, Error> {
+fn total(text: Str) -> Result<Dec, Error> {
+    let rows = csv.records(text)?;
     var sum = 0.00;
-    for a in amounts {
-        sum = sum + dec.parse(str.trim(a))?;
+    for row in rows {
+        match map.get(row, "amount") {
+            Some(a) => {
+                sum = sum + dec.parse(str.trim(a))?;
+            }
+            None => {
+                return Err(BadInput("no amount column"));
+            }
+        }
     }
     Ok(sum)
 }

@@ -16,7 +16,63 @@ impl std::io::Write for Buf {
     }
 }
 
-const HELPERS: &str = "fn show(xs: List<Dec>) -> List<Str> {\n    var out: List<Str> = [];\n    for x in xs {\n        out = list.push(out, dec.to_str(x));\n    }\n    out\n}\n\n";
+const HELPERS: &str = r#"fn show(xs: List<Dec>) -> List<Str> {
+    var out: List<Str> = [];
+    for x in xs {
+        out = list.push(out, dec.to_str(x));
+    }
+    out
+}
+
+fn esc(s: Str) -> Str {
+    str.join(str.split(str.join(str.split(s, "\r"), "\\r"), "\n"), "\\n")
+}
+
+fn rows(t: List<List<Str>>) -> Str {
+    var out: List<Str> = [];
+    for r in t {
+        var cells: List<Str> = [];
+        for f in r {
+            cells = list.push(cells, esc(f));
+        }
+        out = list.push(out, "[" ++ str.join(cells, "|") ++ "]");
+    }
+    str.join(out, "")
+}
+
+fn recs(xs: List<Map<Str, Str>>) -> Str {
+    var out: List<Str> = [];
+    for m in xs {
+        var cells: List<Str> = [];
+        for k in map.keys(m) {
+            let v = match map.get(m, k) {
+                Some(x) => x,
+                None => "?",
+            };
+            cells = list.push(cells, esc(k) ++ "=" ++ esc(v));
+        }
+        out = list.push(out, "{" ++ str.join(cells, "|") ++ "}");
+    }
+    str.join(out, "")
+}
+
+fn parsed(r: Result<List<List<Str>>, Error>) -> Str {
+    match r {
+        Ok(t) => rows(t),
+        Err(BadInput(m)) => m,
+        Err(_) => "other error",
+    }
+}
+
+fn records(r: Result<List<Map<Str, Str>>, Error>) -> Str {
+    match r {
+        Ok(t) => recs(t),
+        Err(BadInput(m)) => m,
+        Err(_) => "other error",
+    }
+}
+
+"#;
 
 fn program(body: &str) -> String {
     format!("{HELPERS}fn main() -> Result<Unit, Error> needs stdout {{\n{body}\n    Ok(())\n}}\n")
@@ -297,6 +353,174 @@ fn random_decimal_operations_agree() {
         let source = program(&body);
         let (interp, compiled) = run_both(&source);
         assert!(!interp.contains("trap"), "{interp}");
+        assert_eq!(interp, compiled, "for:\n{source}");
+    }
+}
+
+fn kv_lit(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[test]
+fn csv_reads_quotes_line_breaks_and_blank_lines() {
+    expect(
+        &lines(&[
+            r#"parsed(csv.parse("a,b\n1,2\n"))"#,
+            r#"parsed(csv.parse("\"x, y\",\"say \"\"hi\"\"\",\"two\nlines\"\r\n3,4,5"))"#,
+            r#"parsed(csv.parse("a,,c\n\n\r\n,\nlast"))"#,
+            r#"parsed(csv.parse("\u{feff}name\r\nAda\r\n"))"#,
+            r#"parsed(csv.parse("\"ab\"cd,x\"y,\"\"\nlone\rcr\r"))"#,
+            r#"parsed(csv.parse("a,"))"#,
+            r#"parsed(csv.parse(" padded , é,日本"))"#,
+            r#"parsed(csv.parse(""))"#,
+        ]),
+        "[a|b][1|2]\n[x, y|say \"hi\"|two\\nlines][3|4|5]\n[a||c][|][last]\n[name][Ada]\n[abcd|x\"y|][lone\\rcr\\r]\n[a|]\n[ padded | é|日本]\n\n",
+    );
+}
+
+#[test]
+fn csv_reports_unterminated_quotes_with_their_line() {
+    expect(
+        &lines(&[
+            r#"parsed(csv.parse("a,\"open\nstill open"))"#,
+            r#"parsed(csv.parse("ok\n\n\"x\"\"\n"))"#,
+            r#"parsed(csv.parse("\""))"#,
+        ]),
+        "csv: unterminated quote starting on line 1\ncsv: unterminated quote starting on line 3\ncsv: unterminated quote starting on line 1\n",
+    );
+}
+
+#[test]
+fn csv_takes_other_separators() {
+    let bad = "csv: the separator must be one ASCII character other than a quote or a line break";
+    expect(
+        &lines(&[
+            r#"parsed(csv.parse_sep("a;b;\"c;d\"\n1;2,5;3", ";"))"#,
+            r#"parsed(csv.parse_sep("a\tb\n1\t2", "\t"))"#,
+            r#"records(csv.records_sep("k;v\nx;1,5", ";"))"#,
+            r#"parsed(csv.parse_sep("a,b", ";;"))"#,
+            r#"parsed(csv.parse_sep("a,b", ""))"#,
+            r#"parsed(csv.parse_sep("a,b", "\""))"#,
+            r#"parsed(csv.parse_sep("a,b", "\n"))"#,
+            r#"records(csv.records_sep("a,b", "é"))"#,
+        ]),
+        &format!(
+            "[a|b|c;d][1|2,5|3]\n[a|b][1|2]\n{{k=x|v=1,5}}\n{bad}\n{bad}\n{bad}\n{bad}\n{bad}\n"
+        ),
+    );
+}
+
+#[test]
+fn csv_records_are_keyed_by_the_header() {
+    expect(
+        r#"    let recs = csv.records("name,amount\nAda,12.50\n\"Lovelace, A\",3\n")?;
+    for r in recs {
+        let name = match map.get(r, "name") {
+            Some(n) => n,
+            None => "?",
+        };
+        let amount = match map.get(r, "amount") {
+            Some(a) => dec.to_str(dec.parse(a)?),
+            None => "?",
+        };
+        stdout.println(name ++ " = " ++ amount);
+    }
+    stdout.println(records(csv.records("only,header")));
+    stdout.println(records(csv.records("")));
+    stdout.println(records(csv.records("a,b\n1,2\n\n3\n")));
+    stdout.println(records(csv.records("a,b\n1,2,3\n")));
+    stdout.println(records(csv.records("a,b,a\n1,2,3")));
+"#,
+        "Ada = 12.50\nLovelace, A = 3\n\n\ncsv: line 4 has 1 field, but the header has 2\ncsv: line 2 has 3 fields, but the header has 2\ncsv: the header has `a` twice\n",
+    );
+}
+
+#[test]
+fn csv_writes_what_it_reads() {
+    expect(
+        r#"    stdout.print(csv.to_str([["name", "note"], ["Ada", "says \"hi\", twice"], ["", "two\nlines"], [""], ["x"], ["cr\r"]]));
+    let t = [["a", "b,c"], ["\"q\"", ""], [""], [" sp ", "cr\rlf", "é"]];
+    let back = csv.parse(csv.to_str(t))?;
+    stdout.println(if rows(back) == rows(t) { "same" } else { rows(back) });
+"#,
+        "name,note\nAda,\"says \"\"hi\"\", twice\"\n,\"two\nlines\"\n\"\"\nx\n\"cr\r\"\nsame\n",
+    );
+}
+
+#[test]
+fn random_csv_text_reads_the_same_both_ways() {
+    let mut r = Seq(0xD1B5_4A32_D192_ED03);
+    let alphabet = [
+        "a", "b", ",", ",", "\"", "\"", "\n", "\r\n", "\r", " ", ";", "é",
+    ];
+    for _ in 0..10 {
+        let mut body = String::new();
+        for _ in 0..40 {
+            let len = r.below(24);
+            let text: String = (0..len)
+                .map(|_| alphabet[r.below(alphabet.len() as u64) as usize])
+                .collect();
+            let lit = kv_lit(&text);
+            body.push_str(&format!("    stdout.println(parsed(csv.parse({lit})));\n"));
+            body.push_str(&format!(
+                "    stdout.println(records(csv.records_sep({lit}, \";\")));\n"
+            ));
+        }
+        let source = program(&body);
+        let (interp, compiled) = run_both(&source);
+        assert!(
+            !interp.contains("trap") && !interp.contains("other error"),
+            "{interp}"
+        );
+        assert_eq!(interp, compiled, "for:\n{source}");
+    }
+}
+
+#[test]
+fn random_tables_survive_a_round_trip() {
+    let mut r = Seq(0x2545_F491_4F6C_DD1D);
+    let alphabet = ["a", ",", "\"", "\n", "\r", " ", "é", "x"];
+    for _ in 0..8 {
+        let mut body = String::new();
+        for _ in 0..25 {
+            let table: Vec<String> = (0..1 + r.below(4))
+                .map(|_| {
+                    let fields: Vec<String> = (0..1 + r.below(4))
+                        .map(|_| {
+                            let len = r.below(5);
+                            kv_lit(
+                                &(0..len)
+                                    .map(|_| alphabet[r.below(alphabet.len() as u64) as usize])
+                                    .collect::<String>(),
+                            )
+                        })
+                        .collect();
+                    format!("[{}]", fields.join(", "))
+                })
+                .collect();
+            body.push_str(&format!(
+                "    let t = [{}];\n    let text = csv.to_str(t);\n    stdout.println(esc(text));\n    stdout.println(if parsed(csv.parse(text)) == rows(t) {{ \"same\" }} else {{ \"differs\" }});\n",
+                table.join(", ")
+            ));
+        }
+        let source = program(&body);
+        let (interp, compiled) = run_both(&source);
+        assert!(
+            !interp.contains("differs") && !interp.contains("trap"),
+            "{interp}"
+        );
         assert_eq!(interp, compiled, "for:\n{source}");
     }
 }

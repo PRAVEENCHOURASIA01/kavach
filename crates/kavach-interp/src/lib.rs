@@ -1,3 +1,4 @@
+mod csv;
 mod dec;
 
 use dec::{Dec, Fault};
@@ -72,6 +73,47 @@ fn decimal(r: Result<Dec, Fault>) -> R<Value> {
     match r {
         Ok(d) => Ok(Value::Dec(d)),
         Err(f) => trap(f.message()),
+    }
+}
+
+fn bad_input_value(msg: String) -> Value {
+    variant(
+        "Err",
+        vec![variant("BadInput", vec![Value::Str(msg.into())])],
+    )
+}
+
+fn records_value(r: Result<Vec<Vec<(String, String)>>, String>) -> Value {
+    match r {
+        Ok(recs) => variant(
+            "Ok",
+            vec![Value::List(Rc::new(
+                recs.into_iter()
+                    .map(|r| {
+                        Value::Map(Rc::new(
+                            r.into_iter()
+                                .map(|(k, v)| (Key::Str(k.into()), str_v(&v)))
+                                .collect(),
+                        ))
+                    })
+                    .collect(),
+            ))],
+        ),
+        Err(m) => bad_input_value(m),
+    }
+}
+
+fn csv_value(r: Result<csv::Table, String>) -> Value {
+    match r {
+        Ok(rows) => variant(
+            "Ok",
+            vec![Value::List(Rc::new(
+                rows.into_iter()
+                    .map(|(_, row)| Value::List(Rc::new(row.iter().map(|f| str_v(f)).collect())))
+                    .collect(),
+            ))],
+        ),
+        Err(m) => bad_input_value(m),
     }
 }
 
@@ -641,6 +683,21 @@ impl<'a> Interp<'a> {
             ("dec", "round") => return decimal(dec(&a[0]).round(int(&a[1]))),
             ("dec", "div") => return decimal(dec(&a[0]).div(dec(&a[1]), int(&a[2]))),
             ("dec", "abs") => Value::Dec(dec(&a[0]).abs()),
+            ("csv", "parse") => csv_value(csv::table(&s(&a[0]), ',')),
+            ("csv", "parse_sep") => {
+                csv_value(csv::separator(&s(&a[1])).and_then(|c| csv::table(&s(&a[0]), c)))
+            }
+            ("csv", "records") => records_value(csv::records(&s(&a[0]), ',')),
+            ("csv", "records_sep") => {
+                records_value(csv::separator(&s(&a[1])).and_then(|c| csv::records(&s(&a[0]), c)))
+            }
+            ("csv", "to_str") => {
+                let rows: Vec<Vec<String>> = list(&a[0])
+                    .iter()
+                    .map(|r| list(r).iter().map(|f| s(f).to_string()).collect())
+                    .collect();
+                Value::Str(csv::render(&rows).into())
+            }
             ("int", "parse") => {
                 let t = s(&a[0]);
                 match t.parse::<i64>() {
