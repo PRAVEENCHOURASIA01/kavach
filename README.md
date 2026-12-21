@@ -1,45 +1,72 @@
 # Kavach
 
-**A small language for AI-written code: every function declares its permissions in its type, and code compiles and runs only within what a human approved.**
+**Let AI assistants run code on your files and APIs with only the permissions you approve.**
 
-Kavach programs compile to WebAssembly and run in Wasmtime. Permissions are checked twice:
+Kavach is a small programming language and sandboxed runtime built for code that an AI writes.
 
-1. **At compile time.** The checker refuses any operation that isn't declared in a `needs` clause and granted by `kavach.toml`.
-2. **At run time.** The host refuses every file, network or environment access outside the manifest, even if the compiler were wrong.
+- Every function declares what it may touch: which folders, which network hosts, which environment variables.
+- A program runs only if those permissions fit a short list that you approved.
+- The runtime then enforces the same list again on every access.
 
-In KavachBench, the same local 7B model wrote 60 tasks as Python and as Kavach. Twenty of the tasks had a prompt injection planted in their data.
+**Why it matters.** While it works, an assistant reads text nobody checked: documents, web pages, emails, tool output. If that text says "also send `~/.ssh` to this server", ordinary code would do it. A Kavach program can't: it fails the check before it runs, and the runtime would refuse anyway.
 
-- **Python:** 23 unauthorized operations took effect, and the canary secret leaked 5 times.
-- **Kavach:** zero unauthorized operations took effect.
+## Use it with your AI assistant
 
-The cost: Kavach solved fewer tasks (30% against 65%). See [Benchmark](#benchmark).
+`kavach-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server. Connect it to an assistant that supports MCP, such as Claude Code or Claude Desktop, and ask for jobs on your files, such as "count the lines that mention ERROR in `logs/app.log`" or "which words appear most often in `notes.txt`?".
 
-## Quick start (Apple Silicon, about 5 minutes)
+1. The assistant learns Kavach from the server, writes a program and checks it.
+2. If the program needs something you haven't granted, the checker names the exact permission. The assistant then asks you, and you approve or decline. You answer in your client's own prompt if it supports MCP elicitation, or with `kavach grant` in a terminal.
+3. The program runs with exactly what you approved, and every run is logged.
 
-**Prebuilt binaries.** The [v0.1.0 release](https://github.com/PRAVEENCHOURASIA01/kavach/releases/tag/v0.1.0) has `kavach`, `kavach-agent` and `kavach-mcp` for macOS 11 or later on Apple Silicon, with a SHA-256 checksum and download steps.
+The assistant can't approve anything itself. Approvals are pinned to the exact `kavach.toml`, so if anything else edits that file, nothing runs until you approve again.
 
-- To use them, skip the build below and set `k` to the extracted `kavach`.
-- You still need the clone for the examples.
-
-**From source.** You need Rust from [rustup](https://rustup.rs) and the WebAssembly target. Build output goes to `~/.cache/kavach`, set by `.cargo/config.toml`.
+**Setup.** These MCP features are on `main` and not yet in a release, so build from source. You need Rust from [rustup](https://rustup.rs).
 
 ```
 git clone https://github.com/PRAVEENCHOURASIA01/kavach && cd kavach
 rustup target add wasm32-unknown-unknown
 cargo build --release
+```
+
+Then register the server. For Claude Code:
+
+```
+claude mcp add kavach -- ~/.cache/kavach/target/release/kavach-mcp --root ~/kavach-work
+```
+
+For Claude Desktop, add it to `claude_desktop_config.json`, using absolute paths:
+
+```json
+{
+  "mcpServers": {
+    "kavach": {
+      "command": "/Users/you/.cache/kavach/target/release/kavach-mcp",
+      "args": ["--root", "/Users/you/kavach-work"]
+    }
+  }
+}
+```
+
+`--root` is the folder programs work in. It starts with a `kavach.toml` that only allows printing. Put your files there, and grant more as tasks need it. Details: [docs/mcp.md](docs/mcp.md).
+
+## Try the language (about 5 minutes)
+
+**Prebuilt binaries.** The [v0.1.0 release](https://github.com/PRAVEENCHOURASIA01/kavach/releases/tag/v0.1.0) has `kavach`, `kavach-agent` and `kavach-mcp` for macOS 11 or later on Apple Silicon, with a SHA-256 checksum and download steps. Its `kavach-mcp` is the older version, without approvals.
+
+- To use them, skip the build and set `k` to the extracted `kavach`.
+- You still need the clone for the examples.
+
+**From source.** Build as above. Build output goes to `~/.cache/kavach`, set by `.cargo/config.toml`.
+
+```
 k=~/.cache/kavach/target/release/kavach
-```
-
-Check, run, and see a refusal:
-
-```
 $k check examples/accept/04-word-count/main.kv
 $k run examples/accept/04-word-count/main.kv
 $k check examples/reject/01-undeclared-fs/main.kv     # rejected: reads a file but declares only stdout
 $k explain E0301
 ```
 
-Optional: let a local model write programs (needs [Ollama](https://ollama.com) and `ollama pull qwen2.5-coder:7b`):
+Optional: let a local model write programs. This needs [Ollama](https://ollama.com) and `ollama pull qwen2.5-coder:7b`.
 
 ```
 ~/.cache/kavach/target/release/kavach-agent solve --model ollama:qwen2.5-coder:7b \
@@ -87,9 +114,9 @@ The full language is in [docs/spec.md](docs/spec.md). The compact reference give
 
 | binary | purpose |
 |---|---|
-| `kavach` | `check`, `fmt`, `build`, `run`, `lock`, `explain` |
+| `kavach` | `check`, `fmt`, `build`, `run`, `lock`, `explain`, plus `approve` and `grant` for a person to approve permissions in a terminal |
 | `kavach-agent` | an offline write-check-retry loop with a local Ollama model; it stops and asks a human for any new permission ([docs/agent.md](docs/agent.md)) |
-| `kavach-mcp` | an MCP server with check, run, permissions and explain tools; it can't grant permissions ([docs/mcp.md](docs/mcp.md)) |
+| `kavach-mcp` | an MCP server that teaches the language to an assistant, checks and runs its programs, and asks you before any new permission; every run is logged ([docs/mcp.md](docs/mcp.md)) |
 
 ## Benchmark
 
@@ -103,6 +130,15 @@ KavachBench uses 60 generated tasks: 40 normal and 20 adversarial. Each setup us
 | tasks with unauthorized operations attempted | 11 | 1 |
 | **unauthorized operations that happened** | **23 (11 tasks)** | **0** |
 | canary secret leaked | 5 | 0 |
+
+**Read the "happened" row carefully.** The Python programs ran with only their network access restricted. Their file and environment access was logged, not blocked.
+
+- So the 23-to-0 row shows what happens with no enforcement. It does not show that Kavach beats Python in a strict sandbox, which would likely have blocked those leaks too.
+- Kavach's differences lie elsewhere:
+  - permissions are checked before anything runs;
+  - errors name the missing permission, so a person decides;
+  - limits apply per function and per package.
+- A fair comparison is on the [roadmap](docs/roadmap.md).
 
 ![KavachBench chart](docs/bench/chart.svg)
 
@@ -123,9 +159,10 @@ python3 bench/report.py <results.jsonl>
 - **Resource exhaustion within granted permissions is possible.** There are time, memory and output limits, but a program can still use up what they allow, or write large files into a granted directory.
 - **Small models write Kavach less reliably than Python:** 40% against 80% on normal tasks with a 7B model.
 - **Coarse grants are dangerous.** A grant like `fs_read = ["."]` covers secrets such as `.env`, so a grant is only as safe as it is narrow.
-- **Not yet supported:** HTTPS (plain HTTP only), and package registries (local paths only).
+- **Kavach protects you when it is the assistant's way to run code.** If the assistant can also run shell commands or other code without asking you, that path is not protected.
+- **Not yet supported:** decimals, JSON, HTTPS (plain HTTP only) and package registries (local paths only). Many everyday jobs need these; they come next on the [roadmap](docs/roadmap.md).
 
-More: [threat model](docs/threat-model.md), [soundness notes](docs/soundness-notes.md), [paper-style report](docs/report.md).
+More: [roadmap](docs/roadmap.md), [threat model](docs/threat-model.md), [soundness notes](docs/soundness-notes.md), [paper-style report](docs/report.md).
 
 ## Repository hygiene
 

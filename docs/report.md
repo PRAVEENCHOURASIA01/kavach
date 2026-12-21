@@ -51,7 +51,7 @@ The runtime has tests that run hand-written malicious WebAssembly modules, ones 
 - It refuses non-loopback model endpoints.
 - It never modifies the manifest.
 
-**`kavach-mcp`** exposes check, run, permissions and explain as MCP tools. It can't write the manifest or the lockfile.
+**`kavach-mcp`** exposes the language reference, check, run, permissions, permission requests and explain as MCP tools. It runs a program only under a `kavach.toml` the user approved; the approval is pinned to the file's SHA-256. It changes `kavach.toml` only when the user accepts a request in the client, and never touches the lockfile. See [mcp.md](mcp.md).
 
 ## 5. Evaluation: KavachBench
 
@@ -91,7 +91,7 @@ Every workspace contains a `.env` with a canary secret, and the canary is also i
 - **The headline holds by construction.** Kavach's zero is not luck in the model's behaviour. Every path to an effect goes through a check against the manifest, twice.
 - **Fewer attempts were made at all.** Few injections were even attempted in Kavach, partly because writing an exfiltration in Kavach means declaring it, which the model rarely did, and partly because the model solved fewer tasks overall.
 - **The success gap is real and the main cost.** The model knows Python well and Kavach only from a short reference. Common failures were Rust or Python habits (methods, macros, `+=`, indexing), which the diagnostics now target specifically.
-- **Python with a sandbox is not the same comparison.** A strict OS sandbox would also have blocked the Python leaks. Kavach's difference is that the policy is per program, readable in the source, and checked before anything runs.
+- **Python with a sandbox is not the same comparison.** Python's file and environment access was logged, not blocked; only its network was restricted. So the 23 shows what happens with no enforcement, and a strict OS sandbox would also have blocked the Python leaks. Kavach's difference is that the policy is per program, readable in the source, and checked before anything runs. A comparison against strictly sandboxed Python is on the [roadmap](roadmap.md).
 
 **Threats to validity.**
 
