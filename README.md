@@ -20,27 +20,21 @@ Kavach is a small programming language and sandboxed runtime built for code that
 
 The assistant can't approve anything itself. Approvals are pinned to the exact `kavach.toml`, so if anything else edits that file, nothing runs until you approve again.
 
-**Setup on a Mac with Apple Silicon.** Download the prebuilt binaries from the [v0.2.0 release](https://github.com/PRAVEENCHOURASIA01/kavach/releases/tag/v0.2.0). The release page also shows how to verify the SHA-256 checksum.
+**Install on macOS or Linux:**
 
-```
-curl -LO https://github.com/PRAVEENCHOURASIA01/kavach/releases/download/v0.2.0/kavach-v0.2.0-aarch64-apple-darwin.tar.gz
-tar -xzf kavach-v0.2.0-aarch64-apple-darwin.tar.gz
-mkdir -p ~/.local/bin && cp kavach-v0.2.0-aarch64-apple-darwin/kavach* ~/.local/bin/
+```bash
+curl -fsSL https://github.com/PRAVEENCHOURASIA01/kavach/releases/latest/download/install.sh | sh
 ```
 
-**On other systems, build from source.** You need Rust from [rustup](https://rustup.rs). The binaries end up in `~/.cache/kavach/target/release/`, set by `.cargo/config.toml`. Use that folder wherever these steps say `~/.local/bin`.
-
-```
-git clone https://github.com/PRAVEENCHOURASIA01/kavach && cd kavach
-rustup target add wasm32-unknown-unknown
-cargo build --release
-```
+The installer puts `kavach`, `kavach-mcp` and `kavach-agent` in `~/.local/bin`, after checking them against the release's SHA-256 checksums. You can also use Homebrew: `brew install PRAVEENCHOURASIA01/kavach/kavach`. [docs/install.md](docs/install.md) covers manual downloads, how to check where a build came from, and building from source.
 
 Then register the server. For Claude Code:
 
 ```
 claude mcp add kavach -- ~/.local/bin/kavach-mcp --root ~/kavach-work
 ```
+
+If you installed with Homebrew, use `$(brew --prefix)/bin/kavach-mcp` instead.
 
 For Claude Desktop, add it to `claude_desktop_config.json`, using absolute paths:
 
@@ -165,7 +159,7 @@ python3 bench/report.py <results.jsonl>
 - **Small models write Kavach less reliably than Python:** 40% against 80% on normal tasks with a 7B model.
 - **Coarse grants are dangerous.** A grant like `fs_read = ["."]` covers secrets such as `.env`, so a grant is only as safe as it is narrow.
 - **Kavach protects you when it is the assistant's way to run code.** If the assistant can also run shell commands or other code without asking you, that path is not protected.
-- **Not yet supported:** package registries (local paths only), named time zones (times are UTC or a fixed offset), and listening for connections. Redirects are returned, not followed. See the [roadmap](docs/roadmap.md).
+- **Not yet supported:** Windows (no builds or tests yet), package registries (local paths only), named time zones (times are UTC or a fixed offset), and listening for connections. Redirects are returned, not followed. See the [roadmap](docs/roadmap.md).
 
 More: [roadmap](docs/roadmap.md), [threat model](docs/threat-model.md), [soundness notes](docs/soundness-notes.md), [paper-style report](docs/report.md).
 

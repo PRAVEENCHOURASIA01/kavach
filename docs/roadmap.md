@@ -30,13 +30,16 @@ The cost is honest and real. Programs must be written in Kavach, a small new lan
    - It runs programs only under permissions the person approved, through the client's own prompt or a terminal command.
    - Approvals are pinned to the exact manifest, so any change needs a new approval.
    - Every run is logged.
-2. **Everyday tasks (done).** These were the gaps that stopped most everyday jobs.
+2. **Everyday tasks (done in v0.3.0).** These were the gaps that stopped most everyday jobs.
    - `Dec`, exact decimals for money, with the `dec` module.
    - `csv` reads quoted fields, records keyed by the header, and other separators, and writes CSV back.
    - `Json` values with a strict parser, accessors that return `Result`, and builders.
    - `Date` with calendar arithmetic, and RFC 3339 timestamps in UTC.
    - HTTPS with built-in root certificates, and `net.request` for methods, headers and response headers.
-3. **Easy install.** CI builds binaries for macOS and Linux on every tag, plus Homebrew and a one-line installer.
+3. **Easy install (done in v0.3.0).** Installing takes one command, and no build is needed.
+   - On every tag, CI builds binaries for macOS (Apple silicon and Intel) and static binaries for Linux (x86_64 and arm64). It tests them, including on four Linux distributions, and publishes them with checksums and build provenance.
+   - A one-line installer checks the download before installing.
+   - A Homebrew tap installs with `brew install PRAVEENCHOURASIA01/kavach/kavach`.
 4. **Evidence.** A fair benchmark against Python in a strict sandbox, success rates with frontier models through MCP, and a public prompt-injection demo.
 5. **Embedding.** A library API with Python and TypeScript bindings, policy files, and audit export.
 6. **Ecosystem.** Reviewed packages, or "skills", with permission ceilings that people approve once.

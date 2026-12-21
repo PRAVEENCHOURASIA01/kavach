@@ -36,6 +36,14 @@ Settings, as environment variables:
 | `KAVACH_INSTALL_DIR` | `~/.local/bin` | where the programs go |
 | `KAVACH_DOWNLOAD_URL` | the GitHub release | a folder that holds the archives and `SHA256SUMS`, such as a mirror |
 
+## Homebrew (macOS and Linux)
+
+```bash
+brew install PRAVEENCHOURASIA01/kavach/kavach
+```
+
+The [tap](https://github.com/PRAVEENCHOURASIA01/homebrew-kavach) installs the same prebuilt binaries, checked against their SHA-256, into `$(brew --prefix)/bin`. `brew upgrade` picks up new releases once the tap's formula is updated.
+
 ## By hand
 
 Download `kavach-<target>.tar.gz` and `SHA256SUMS` from the [latest release](https://github.com/PRAVEENCHOURASIA01/kavach/releases/latest). Each archive holds `kavach`, `kavach-agent` and `kavach-mcp`, with the README and license.
@@ -55,7 +63,7 @@ mkdir -p ~/.local/bin && cp kavach-aarch64-apple-darwin/kavach* ~/.local/bin/
 
 **Linux builds are static.** They need no system libraries, so they run on any distribution. CI runs them on Alpine, Debian 11, Rocky Linux 8 and Amazon Linux 2. They don't need the system's CA certificates either, because HTTPS uses the Mozilla roots built into the binary.
 
-**macOS builds are not signed** with an Apple Developer ID. Files downloaded with `curl` or the installer run as they are. A file downloaded with a browser is quarantined; clear it with `xattr -d com.apple.quarantine ~/.local/bin/kavach*`.
+**macOS builds are not signed** with an Apple Developer ID. Files downloaded with `curl`, the installer or Homebrew run as they are. A file downloaded with a browser is quarantined; clear it with `xattr -d com.apple.quarantine ~/.local/bin/kavach*`.
 
 ## Check where a build came from
 
@@ -84,6 +92,8 @@ The binaries end up in `~/.cache/kavach/target/release/`, as set by `.cargo/conf
 ```bash
 rm ~/.local/bin/kavach ~/.local/bin/kavach-agent ~/.local/bin/kavach-mcp
 ```
+
+With Homebrew, run `brew uninstall kavach` instead.
 
 Kavach also keeps two folders, which you can delete to remove everything:
 

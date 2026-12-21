@@ -16,7 +16,7 @@ Releases are built, tested and published by `.github/workflows/release.yml`. Pus
    ```
 
 6. Follow the run with `gh run watch`.
-7. If there is a Homebrew tap, update its formula (see [Homebrew](#homebrew)).
+7. Update the formula in the Homebrew tap (see [Homebrew](#homebrew)).
 
 ## What the workflow checks
 
@@ -56,7 +56,7 @@ Releases are built, tested and published by `.github/workflows/release.yml`. Pus
 
 `scripts/homebrew-formula.sh` writes a formula that installs a release's prebuilt binaries, checked against `SHA256SUMS`. Its test runs `kavach --version` and a hello-world program. The installer job tests it before every release.
 
-A tap is a public repository named `homebrew-kavach`, so users can run `brew install PRAVEENCHOURASIA01/kavach/kavach`. To update it after a release, run this in a clone of the tap:
+The tap is [PRAVEENCHOURASIA01/homebrew-kavach](https://github.com/PRAVEENCHOURASIA01/homebrew-kavach), so users can run `brew install PRAVEENCHOURASIA01/kavach/kavach`. Its own workflow installs and tests the formula from the public tap on macOS and Linux after every push. To update it after a release, run this in a clone of the tap:
 
 ```bash
 gh release download vX.Y.Z --repo PRAVEENCHOURASIA01/kavach --pattern SHA256SUMS
@@ -64,7 +64,7 @@ path/to/kavach/scripts/homebrew-formula.sh X.Y.Z SHA256SUMS > Formula/kavach.rb
 rm SHA256SUMS
 ```
 
-Then commit and push the formula.
+Then commit and push the formula, and check that the tap's workflow passes.
 
 ## Keeping build paths out of binaries
 
