@@ -1,0 +1,5 @@
+[package]
+name = "late-fees"
+
+[permissions]
+stdout = true

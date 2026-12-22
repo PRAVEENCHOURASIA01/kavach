@@ -32,7 +32,9 @@ Version: draft 0 (Phase 0). This document is normative for the compiler and runt
 
 ```ebnf
 program      = { item } ;
-item         = fn_decl | struct_decl | enum_decl | type_decl | const_decl ;
+item         = fn_decl | struct_decl | enum_decl | type_decl | const_decl | example_decl ;
+
+example_decl = "example" STRING block ;
 
 const_decl   = "const" IDENT ":" type "=" literal ";" ;
 struct_decl  = "struct" TYPE_IDENT "{" field { "," field } [ "," ] "}" ;
@@ -86,6 +88,7 @@ Notes on the grammar:
 - **Permission arguments** must be string literals. Anything else is an error (E0311).
 - **Match arm commas.** Arms are separated by commas. After an arm whose body is a block, `if` or `match`, the comma may be omitted. The formatter always writes it.
 - **Generic closing before `=`.** In a type position, `>=` is read as `>` followed by `=`, so `var m: Map<Str, List<Int>>= map.empty();` parses.
+- **`example`** is a keyword only where an item can start. Elsewhere it is an ordinary name, so `let example = 1;` still works.
 - **Tail expressions.** An `if`, `match` or block written as the last element of a block, with no `;`, is that block's value. Anywhere else, it is a statement and must have type `Unit` or `Never`.
 
 ## 4. Types
@@ -635,3 +638,20 @@ When a check can attribute an error to a call chain, `call_chain` lists the func
 - Values are immutable. `var` bindings can be reassigned; they are never shared.
 - **Memory** is managed by a bump allocator in linear memory, with no garbage collector. This is adequate for short-lived programs and is bounded by the memory limit. A collector is out of scope for the MVP.
 - **Determinism.** Given the same inputs, environment, files, server responses and `--seed`, a program produces the same output, except for values read from `clock`. `Map` iteration is sorted and `fs.list_dir` is sorted.
+
+## 13. Examples
+
+An `example` is a promise about the program's functions that a machine can check:
+
+```
+example "no fee when paid on time" {
+    late_fee(50000, 0) == 0
+}
+```
+
+- The description must be unique in the program (E0207).
+- The block must have type `Bool` (E0202). It may use `let`, `var`, loops and `return`, as a function body does.
+- An example has no `needs` clause, so it may not use a permission or call a function that needs one (E0301, E0302). Examples are pure and safe to run on every change.
+- Examples are checked with the rest of the program, and are never compiled into the program's WebAssembly. `kavach run` does not run them.
+- `kavach review` runs every example in the reference interpreter, and reports each as holding, evaluating to `false`, or stopping with a trap or a timeout. See [review.md](review.md).
+- A package's `lib.kv` may contain examples. They are checked with the package, and dropped when the package is linked into a program.

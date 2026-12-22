@@ -18,6 +18,7 @@ pub enum Item {
     Enum(EnumDecl),
     TypeAlias(TypeAliasDecl),
     Const(ConstDecl),
+    Example(ExampleDecl),
 }
 
 impl Item {
@@ -28,6 +29,7 @@ impl Item {
             Item::Enum(d) => d.span,
             Item::TypeAlias(d) => d.span,
             Item::Const(d) => d.span,
+            Item::Example(d) => d.span,
         }
     }
 
@@ -38,6 +40,7 @@ impl Item {
             Item::Enum(d) => &d.name,
             Item::TypeAlias(d) => &d.name,
             Item::Const(d) => &d.name,
+            Item::Example(d) => &d.name,
         }
     }
 }
@@ -124,6 +127,13 @@ pub struct ConstDecl {
     pub name: Name,
     pub ty: TypeExpr,
     pub value: Expr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExampleDecl {
+    pub name: Name,
+    pub body: Block,
     pub span: Span,
 }
 

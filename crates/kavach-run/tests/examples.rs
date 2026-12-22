@@ -110,7 +110,7 @@ fn every_accept_example_runs_as_expected() {
         .map(|e| e.unwrap().path())
         .collect();
     dirs.sort();
-    assert_eq!(dirs.len(), 16);
+    assert_eq!(dirs.len(), 17);
     for d in dirs {
         run_example(&d);
     }

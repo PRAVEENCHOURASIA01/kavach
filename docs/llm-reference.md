@@ -149,6 +149,10 @@ With permissions:
 - `stdout.print(s)`, `stdout.println(s)`: need `stdout`
 - `stdin.read_line() -> Option<Str>` (no newline; `None` at end), `stdin.read_all() -> Str`: need `stdin`
 
+## Examples (promises)
+
+Top level: `example "no fee when paid on time" { late_fee(500, 0) == 0 }`. The block is `Bool` and may call only functions that need nothing. `kavach review` runs every example. Add one for each function you write or change, including edge cases.
+
 ## Common patterns
 
 ```kavach

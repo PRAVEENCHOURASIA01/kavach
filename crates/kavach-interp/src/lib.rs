@@ -237,6 +237,29 @@ fn str_list<'x>(parts: impl Iterator<Item = &'x str>) -> Value {
     Value::List(Rc::new(parts.map(str_v).collect()))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    Holds,
+    Broken,
+    Trapped(String),
+}
+
+pub fn run_example(
+    program: &Program,
+    checked: &CheckResult,
+    example: &ExampleDecl,
+    io: &mut Io,
+) -> Verdict {
+    let mut it = Interp::new(program, &checked.env, io);
+    it.scopes = vec![HashMap::new()];
+    match it.block(&example.body) {
+        Ok(Value::Bool(true)) | Err(Flow::Return(Value::Bool(true))) => Verdict::Holds,
+        Ok(_) | Err(Flow::Return(_)) => Verdict::Broken,
+        Err(Flow::Trap(m)) => Verdict::Trapped(m),
+        Err(_) => Verdict::Trapped("control flow escaped the example".into()),
+    }
+}
+
 fn equal(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Int(x), Value::Int(y)) => x == y,

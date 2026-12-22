@@ -176,10 +176,12 @@ fn walk(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
     f(e);
 }
 
-fn walk_items(program: &mut Program, f: &mut dyn FnMut(&mut Expr)) {
+pub fn walk_items(program: &mut Program, f: &mut dyn FnMut(&mut Expr)) {
     for item in &mut program.items {
-        if let Item::Fn(d) = item {
-            walk_block(&mut d.body, f);
+        match item {
+            Item::Fn(d) => walk_block(&mut d.body, f),
+            Item::Example(d) => walk_block(&mut d.body, f),
+            _ => {}
         }
     }
 }
@@ -348,6 +350,7 @@ pub fn check_project(
                 continue;
             }
             let mut lib = pparsed.program;
+            lib.items.retain(|i| !matches!(i, Item::Example(_)));
             let mut names = HashSet::new();
             let mut ok = true;
             for item in &lib.items {

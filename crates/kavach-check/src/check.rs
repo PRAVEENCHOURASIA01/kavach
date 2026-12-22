@@ -100,6 +100,7 @@ fn check_inner(program: &Program, manifest: Option<&Manifest>, library: bool) ->
         match item {
             Item::Fn(f) => c.check_fn(f),
             Item::Const(k) => c.check_const(k),
+            Item::Example(e) => c.check_example(e),
             _ => {}
         }
         c.flush_types();
@@ -242,9 +243,19 @@ impl Checker {
         let mut values: HashMap<String, Span> = HashMap::new();
         let mut types: HashMap<String, Span> = HashMap::new();
         let mut ctors: HashMap<String, Span> = HashMap::new();
+        let mut examples: HashMap<String, Span> = HashMap::new();
         for item in &program.items {
             let name = item.name();
             match item {
+                Item::Example(_) => {
+                    if examples.insert(name.text.clone(), name.span).is_some() {
+                        self.err(
+                            Code::E0207,
+                            name.span,
+                            format!("example \"{}\" is described more than once", name.text),
+                        );
+                    }
+                }
                 Item::Fn(_) | Item::Const(_) => {
                     if MODULES.contains(&name.text.as_str()) {
                         self.err(
@@ -406,7 +417,7 @@ impl Checker {
                     let t = self.resolve_type(&k.ty);
                     self.env.consts.entry(k.name.text.clone()).or_insert(t);
                 }
-                Item::TypeAlias(_) => {}
+                Item::TypeAlias(_) | Item::Example(_) => {}
             }
         }
     }
@@ -567,6 +578,30 @@ impl Checker {
                     k.name.text
                 ),
             );
+        }
+    }
+
+    fn check_example(&mut self, e: &ExampleDecl) {
+        self.subst.clear();
+        self.ret = Ty::Bool;
+        self.loops = 0;
+        self.cur_fn = format!("example \"{}\"", e.name.text);
+        self.cur_needs = Vec::new();
+        self.scopes = vec![HashMap::new()];
+        self.hint = Some(Ty::Bool);
+        let before = self.diags.len();
+        let body_ty = self.block(&e.body);
+        for d in &mut self.diags[before..] {
+            if matches!(d.code, Code::E0301 | Code::E0302) {
+                d.suggestion = Some(
+                    "examples cannot use permissions: check a function that needs nothing, and pass it the data directly".into(),
+                );
+            }
+        }
+        let body_ty = self.subst.resolve(&body_ty);
+        if body_ty != Ty::Never && !self.subst.unify(&Ty::Bool, &body_ty) {
+            let span = e.body.tail.as_ref().map(|t| t.span).unwrap_or(e.body.span);
+            self.mismatch(span, &Ty::Bool, &body_ty, "example");
         }
     }
 

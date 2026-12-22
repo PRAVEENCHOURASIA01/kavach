@@ -245,6 +245,10 @@ impl<'a> Formatter<'a> {
                 self.expr(&c.value),
                 text(";"),
             ]),
+            Item::Example(e) => concat(vec![
+                text(format!("example {} ", quote(&e.name.text))),
+                self.block(&e.body),
+            ]),
         }
     }
 

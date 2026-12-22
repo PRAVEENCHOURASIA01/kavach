@@ -395,3 +395,39 @@ fn https_requests_name_port_443_and_carry_headers() {
         "{hint}"
     );
 }
+
+#[test]
+fn examples_are_checked_bool_promises_without_permissions() {
+    ok(&with_main(
+        "fn double(x: Int) -> Int {\n    x * 2\n}\n\nexample \"doubles\" {\n    let y = double(4);\n    y == 8\n}",
+    ));
+    assert_eq!(
+        codes(&with_main("example \"not a promise\" {\n    3\n}")),
+        vec![Code::E0202]
+    );
+    assert_eq!(
+        codes(&with_main(
+            "example \"one\" {\n    true\n}\n\nexample \"one\" {\n    false\n}"
+        )),
+        vec![Code::E0207]
+    );
+    let d = check_source(&with_main(
+        "fn hello() -> Unit needs stdout {\n    stdout.println(\"hi\");\n}\n\nexample \"prints\" {\n    hello();\n    true\n}",
+    ));
+    assert!(
+        d.len() == 1
+            && d[0].code == Code::E0302
+            && d[0]
+                .suggestion
+                .as_deref()
+                .is_some_and(|s| s.starts_with("examples cannot use permissions")),
+        "{d:#?}"
+    );
+}
+
+#[test]
+fn example_is_only_a_keyword_at_the_top_level() {
+    ok(&with_main(
+        "fn f(example: Int) -> Int {\n    let x = example + 1;\n    x\n}",
+    ));
+}

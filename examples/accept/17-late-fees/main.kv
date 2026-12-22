@@ -1,0 +1,24 @@
+// Late fees in cents: 1% of the amount per day late, never negative.
+// The examples are promises that `kavach review` checks on every change.
+fn late_fee(cents: Int, days_late: Int) -> Int {
+    if days_late <= 0 {
+        return 0;
+    }
+    (cents * days_late) / 100
+}
+
+example "no fee when paid on time" {
+    late_fee(50000, 0) == 0
+}
+
+example "no fee when paid early" {
+    late_fee(50000, -3) == 0
+}
+
+example "one percent per day late" {
+    late_fee(50000, 3) == 1500
+}
+
+fn main() -> Unit needs stdout {
+    stdout.println(int.to_str(late_fee(120000, 5)));
+}

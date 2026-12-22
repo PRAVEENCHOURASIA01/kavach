@@ -80,7 +80,7 @@ fn is_item_start(tok: &Tok) -> bool {
     matches!(
         tok,
         Tok::Fn | Tok::Struct | Tok::Enum | Tok::Type | Tok::Const
-    )
+    ) || matches!(tok, Tok::Ident(s) if s == "example")
 }
 
 impl Parser {
@@ -253,8 +253,11 @@ impl Parser {
                 Tok::Enum => self.enum_decl().map(Item::Enum),
                 Tok::Type => self.type_alias().map(Item::TypeAlias),
                 Tok::Const => self.const_decl().map(Item::Const),
+                Tok::Ident(s) if s == "example" => self.example_decl().map(Item::Example),
                 _ => {
-                    self.unexpected("an item (`fn`, `struct`, `enum`, `type` or `const`)");
+                    self.unexpected(
+                        "an item (`fn`, `struct`, `enum`, `type`, `const` or `example`)",
+                    );
                     Err(())
                 }
             };
@@ -571,6 +574,30 @@ impl Parser {
             params,
             ret,
             needs,
+            span: self.since(start),
+        })
+    }
+
+    fn example_decl(&mut self) -> PResult<ExampleDecl> {
+        let start = self.span();
+        self.bump();
+        let name = match self.peek().clone() {
+            Tok::Str(text) => {
+                let span = self.span();
+                self.bump();
+                Name { text, span }
+            }
+            _ => {
+                self.unexpected(
+                    "a quoted description after `example`, like example \"adds two numbers\"",
+                );
+                return Err(());
+            }
+        };
+        let body = self.block()?;
+        Ok(ExampleDecl {
+            name,
+            body,
             span: self.since(start),
         })
     }
