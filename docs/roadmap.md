@@ -40,11 +40,14 @@ The cost is honest and real. Programs must be written in Kavach, a small new lan
    - On every tag, CI builds binaries for macOS (Apple silicon and Intel) and static binaries for Linux (x86_64 and arm64). It tests them, including on four Linux distributions, and publishes them with checksums and build provenance.
    - A one-line installer checks the download before installing.
    - A Homebrew tap installs with `brew install PRAVEENCHOURASIA01/kavach/kavach`.
-4. **Evidence.** A fair benchmark against Python in a strict sandbox, success rates with frontier models through MCP, and a public prompt-injection demo.
-5. **Embedding.** A library API with Python and TypeScript bindings, policy files, and audit export.
-6. **Ecosystem.** Reviewed packages, or "skills", with permission ceilings that people approve once.
+4. **Reviewable changes (started).** A person should be able to review an AI's change by reading what it promises, not every line it wrote.
+   - `example` promises and `kavach review`, which reports permissions, changed functions, and which promises hold, old ones included ([review.md](review.md)). Started after v0.3.0.
+   - Next: `ensures` promises checked on every call, examples run inside the agent loop and the MCP server so the assistant fixes broken promises first, and JSON and Markdown output for CI and pull requests.
+5. **Evidence.** A fair benchmark against Python in a strict sandbox, success rates with frontier models through MCP, and a public prompt-injection demo.
+6. **Embedding.** A library API with Python and TypeScript bindings, policy files, and audit export.
+7. **Ecosystem.** Reviewed packages, or "skills", with permission ceilings that people approve once.
 
-A public launch makes sense after milestones 1 to 4. Before that, a first-time user would too often hit a missing feature.
+A public launch makes sense after milestones 1 to 5. Before that, a first-time user would too often hit a missing feature.
 
 ## How we'll know it's working
 

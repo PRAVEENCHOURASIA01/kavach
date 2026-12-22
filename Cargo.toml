@@ -25,6 +25,7 @@ kavach-check = { path = "crates/kavach-check" }
 kavach-perm = { path = "crates/kavach-perm" }
 kavach-codegen = { path = "crates/kavach-codegen" }
 kavach-run = { path = "crates/kavach-run" }
+kavach-interp = { path = "crates/kavach-interp" }
 wasm-encoder = "0.264"
 wasmparser = "0.264"
 wat = "1.264"

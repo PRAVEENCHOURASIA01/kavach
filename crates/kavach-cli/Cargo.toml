@@ -15,3 +15,4 @@ kavach-check.workspace = true
 kavach-perm.workspace = true
 kavach-codegen.workspace = true
 kavach-run.workspace = true
+kavach-interp.workspace = true

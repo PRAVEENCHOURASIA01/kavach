@@ -51,6 +51,18 @@ For Claude Desktop, add it to `claude_desktop_config.json`, using absolute paths
 
 `--root` is the folder programs work in. It starts with a `kavach.toml` that only allows printing. Put your files there, and grant more as tasks need it. Details: [docs/mcp.md](docs/mcp.md).
 
+## Review AI changes without reading every line
+
+AI writes code faster than people can review it. `kavach review` turns a change into a short report that the machine has checked: what the code can touch, which permissions the change adds, which functions changed, and whether every promise still holds.
+
+Promises are `example` blocks in the program, such as `example "no fee when paid on time" { late_fee(50000, 0) == 0 }`. They can't use permissions, so they are safe to run on every change. If a change deletes or edits a promise, the review runs the old version against the new code too, so an assistant can't quietly weaken a test to make it pass.
+
+```
+kavach review --base main main.kv
+```
+
+The report ends with what needs a human decision, such as a new network host, and exits with 1 if the program doesn't check or a promise fails. [docs/review.md](docs/review.md) shows a full report and is honest about the limits: examples are spot checks, not proofs.
+
 ## Try the language (about 5 minutes)
 
 The examples are in the repository, so clone it if you haven't. Then point `k` at the `kavach` binary, installed as described above:
@@ -113,7 +125,7 @@ The full language is in [docs/spec.md](docs/spec.md). The compact reference give
 
 | binary | purpose |
 |---|---|
-| `kavach` | `check`, `fmt`, `build`, `run`, `lock`, `explain`, plus `approve` and `grant` for a person to approve permissions in a terminal |
+| `kavach` | `check`, `fmt`, `build`, `run`, `lock`, `explain`, `review` for a checked summary of a change ([docs/review.md](docs/review.md)), plus `approve` and `grant` for a person to approve permissions in a terminal |
 | `kavach-agent` | an offline write-check-retry loop with a local Ollama model; it stops and asks a human for any new permission ([docs/agent.md](docs/agent.md)) |
 | `kavach-mcp` | an MCP server that teaches the language to an assistant, checks and runs its programs, and asks you before any new permission; every run is logged ([docs/mcp.md](docs/mcp.md)) |
 

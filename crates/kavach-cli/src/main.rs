@@ -6,6 +6,8 @@ use kavach_check::{check_file, parse_manifest};
 use kavach_syntax::format::{FormatError, format_source};
 use std::process::ExitCode;
 
+mod review;
+
 const USAGE: &str = "usage:
   kavach --version | --help
   kavach check [--json] <file.kv>   (reads kavach.toml from the same directory)
@@ -13,6 +15,8 @@ const USAGE: &str = "usage:
   kavach build <file.kv> [-o <out.wasm>]
   kavach run [--seed <n>] <file.kv>
   kavach explain <code>
+  kavach review [--base <git-rev> | --base-file <old.kv>] [--timeout <seconds>] <file.kv>
+                                       (what a change can touch and which promises hold)
   kavach lock [--check] [dir]          (hash dependencies into kavach.lock)
   kavach approve [dir]                 (review and approve a project's permissions for kavach-mcp)
   kavach grant <dir> <permission>...   (add permissions such as 'fs.read(\"./data\")' and approve them)
@@ -306,6 +310,7 @@ fn main() -> ExitCode {
         "lock" => lock(rest),
         "approve" => approve(rest),
         "grant" => grant(rest),
+        "review" => review_cmd(rest),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -537,4 +542,123 @@ fn grant(args: &[String]) -> ExitCode {
     }
     eprintln!("Granted and approved.");
     ExitCode::SUCCESS
+}
+
+fn git_show(dir: &std::path::Path, rev: &str, name: &str) -> Result<Option<String>, String> {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .output()
+    };
+    let known = git(&[
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        &format!("{rev}^{{commit}}"),
+    ])
+    .map_err(|e| format!("cannot run git: {e}"))?;
+    if !known.status.success() {
+        return Err(format!("`{rev}` is not a commit in this git repository"));
+    }
+    let out =
+        git(&["show", &format!("{rev}:./{name}")]).map_err(|e| format!("cannot run git: {e}"))?;
+    if !out.status.success() {
+        return Ok(None);
+    }
+    String::from_utf8(out.stdout)
+        .map(Some)
+        .map_err(|_| format!("{name} at {rev} is not UTF-8"))
+}
+
+fn review_cmd(args: &[String]) -> ExitCode {
+    let mut base_rev = None;
+    let mut base_file = None;
+    let mut timeout = 10;
+    let mut files = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--base" => base_rev = it.next().cloned(),
+            "--base-file" => base_file = it.next().cloned(),
+            "--timeout" => match it.next().and_then(|t| t.parse::<u64>().ok()) {
+                Some(t) if t > 0 => timeout = t,
+                _ => {
+                    eprintln!("{USAGE}");
+                    return ExitCode::from(64);
+                }
+            },
+            _ => files.push(a.clone()),
+        }
+    }
+    if files.len() != 1 || (base_rev.is_some() && base_file.is_some()) {
+        eprintln!("{USAGE}");
+        return ExitCode::from(64);
+    }
+    let path = &files[0];
+    let source = match read(path) {
+        Ok(s) => s,
+        Err(_) => return ExitCode::from(64),
+    };
+    let p = std::path::Path::new(path);
+    let dir = p
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let file_name = p.file_name().and_then(|n| n.to_str()).unwrap_or(path);
+    let current = review::Side {
+        source,
+        manifest_text: std::fs::read_to_string(dir.join("kavach.toml")).ok(),
+    };
+    let base = if let Some(rev) = base_rev {
+        let side = git_show(dir, &rev, file_name).and_then(|src| {
+            Ok(review::Side {
+                source: src.unwrap_or_default(),
+                manifest_text: git_show(dir, &rev, "kavach.toml")?,
+            })
+        });
+        match side {
+            Ok(s) => Some((rev, s)),
+            Err(e) => {
+                eprintln!("kavach: {e}");
+                return ExitCode::from(64);
+            }
+        }
+    } else if let Some(f) = base_file {
+        let source = match read(&f) {
+            Ok(s) => s,
+            Err(_) => return ExitCode::from(64),
+        };
+        let bdir = std::path::Path::new(&f)
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."));
+        Some((
+            f.clone(),
+            review::Side {
+                source,
+                manifest_text: std::fs::read_to_string(bdir.join("kavach.toml")).ok(),
+            },
+        ))
+    } else {
+        None
+    };
+    let ledger = Ledger::default_location();
+    let input = review::Input {
+        dir,
+        file: path,
+        current,
+        base,
+        ledger: &ledger,
+        timeout: std::time::Duration::from_secs(timeout),
+    };
+    let (report, ok) = review::review(&input);
+    print!("{report}");
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
 }
