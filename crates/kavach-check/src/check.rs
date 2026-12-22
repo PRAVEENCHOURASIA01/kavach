@@ -29,7 +29,7 @@ pub struct EnumInfo {
     pub variants: Vec<(String, Vec<Ty>)>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Env {
     pub fns: BTreeMap<String, FnSig>,
     pub consts: BTreeMap<String, Ty>,
@@ -40,6 +40,7 @@ pub struct Env {
     pub alias_info: BTreeMap<String, AliasInfo>,
 }
 
+#[derive(Clone)]
 pub struct CheckResult {
     pub env: Env,
     pub diagnostics: Vec<Diagnostic>,

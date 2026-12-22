@@ -10,7 +10,7 @@ mod review;
 
 const USAGE: &str = "usage:
   kavach --version | --help
-  kavach check [--json] <file.kv>   (reads kavach.toml from the same directory)
+  kavach check [--json] <file.kv>   (reads kavach.toml from the same directory; runs the examples)
   kavach fmt [--check] <file.kv>...
   kavach build <file.kv> [-o <out.wasm>]
   kavach run [--seed <n>] <file.kv>
@@ -55,7 +55,7 @@ fn check(args: &[String]) -> ExitCode {
         .as_deref()
         .and_then(|t| parse_manifest(t).ok())
         .is_some_and(|m| !m.dependencies.is_empty());
-    let reports = if has_deps {
+    let mut reports = if has_deps {
         let text = manifest_text.clone().unwrap_or_default();
         match check_project(dir, path, &source, &manifest_name, &text) {
             Ok(_) => Vec::new(),
@@ -64,6 +64,12 @@ fn check(args: &[String]) -> ExitCode {
     } else {
         check_file(path, &source, &manifest_name, manifest_text.as_deref())
     };
+    if reports.is_empty()
+        && let Some(text) = &manifest_text
+        && let Ok(project) = check_project(dir, path, &source, &manifest_name, text)
+    {
+        reports = kavach_interp::promise_reports(&project.program, &project.checked, path, &source);
+    }
     if json {
         for r in &reports {
             println!("{}", r.to_json());

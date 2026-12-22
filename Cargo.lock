@@ -759,6 +759,7 @@ name = "kavach-agent"
 version = "0.3.0"
 dependencies = [
  "kavach-check",
+ "kavach-interp",
  "kavach-perm",
  "kavach-syntax",
  "serde_json",
@@ -815,6 +816,7 @@ version = "0.3.0"
 dependencies = [
  "kavach-check",
  "kavach-codegen",
+ "kavach-interp",
  "kavach-perm",
  "kavach-run",
  "kavach-syntax",

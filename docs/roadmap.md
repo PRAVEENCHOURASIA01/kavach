@@ -42,7 +42,8 @@ The cost is honest and real. Programs must be written in Kavach, a small new lan
    - A Homebrew tap installs with `brew install PRAVEENCHOURASIA01/kavach/kavach`.
 4. **Reviewable changes (started).** A person should be able to review an AI's change by reading what it promises, not every line it wrote.
    - `example` promises and `kavach review`, which reports permissions, changed functions, and which promises hold, old ones included ([review.md](review.md)). Started after v0.3.0.
-   - Next: `ensures` promises checked on every call, examples run inside the agent loop and the MCP server so the assistant fixes broken promises first, and JSON and Markdown output for CI and pull requests.
+   - `kavach check`, the agent loop and the MCP server run the examples, so the assistant fixes a broken promise (E0501) before a person reviews anything.
+   - Next: `ensures` promises checked on every call, and JSON and Markdown output for CI and pull requests.
 5. **Evidence.** A fair benchmark against Python in a strict sandbox, success rates with frontier models through MCP, and a public prompt-injection demo.
 6. **Embedding.** A library API with Python and TypeScript bindings, policy files, and audit export.
 7. **Ecosystem.** Reviewed packages, or "skills", with permission ceilings that people approve once.

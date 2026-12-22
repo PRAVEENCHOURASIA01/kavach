@@ -629,6 +629,7 @@ Lines and columns are 1-based. Columns count Unicode scalar values.
 | E0311 | `perm.non_literal_argument` | Permission argument is not a string literal |
 | E0312 | `perm.invalid_url` | Literal URL is malformed or uses a forbidden feature |
 | E0401 | `manifest.invalid` | `kavach.toml` is missing, malformed or has unknown keys |
+| E0501 | `promise.does_not_hold` | An `example` evaluated to `false`, trapped or timed out |
 
 When a check can attribute an error to a call chain, `call_chain` lists the functions from the outermost caller being checked to the function whose declared needs are exceeded.
 
@@ -652,6 +653,7 @@ example "no fee when paid on time" {
 - The description must be unique in the program (E0207).
 - The block must have type `Bool` (E0202). It may use `let`, `var`, loops and `return`, as a function body does.
 - An example has no `needs` clause, so it may not use a permission or call a function that needs one (E0301, E0302). Examples are pure and safe to run on every change.
-- Examples are checked with the rest of the program, and are never compiled into the program's WebAssembly. `kavach run` does not run them.
-- `kavach review` runs every example in the reference interpreter, and reports each as holding, evaluating to `false`, or stopping with a trap or a timeout. See [review.md](review.md).
+- Examples are checked with the rest of the program, and are never compiled into the program's WebAssembly.
+- Once the program checks, `kavach check`, `kavach-agent` and the MCP server's `kavach_check` run every example in the reference interpreter. One that evaluates to `false`, traps, or runs for more than 10 seconds is error E0501. When the block ends in a comparison, the message gives both sides' values. The MCP server's `kavach_run` refuses to run a program with an E0501. `kavach run`, which a person starts, does not run the examples.
+- `kavach review` runs them too, together with the old versions of examples that a change removed or edited. See [review.md](review.md).
 - A package's `lib.kv` may contain examples. They are checked with the package, and dropped when the package is linked into a program.

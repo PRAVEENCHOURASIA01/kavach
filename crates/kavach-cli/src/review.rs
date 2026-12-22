@@ -1,12 +1,11 @@
 use kavach_check::approval::{Ledger, describe, digest};
 use kavach_check::parse_manifest;
 use kavach_check::project::{check_project, walk_items};
-use kavach_interp::{Io, Verdict, run_example};
+use kavach_interp::{Verdict, verdict_text};
 use kavach_syntax::ast::{ExprKind, FnDecl, Item, Perm, Program, TypeExpr};
 use kavach_syntax::parse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::mpsc;
 use std::time::Duration;
 
 pub struct Side {
@@ -119,12 +118,6 @@ fn called_by_examples(program: &Program) -> BTreeSet<String> {
     names
 }
 
-enum Msg {
-    DoesNotCheck(Vec<String>),
-    Titles(Vec<String>),
-    Verdict(Verdict),
-}
-
 enum Run {
     DoesNotCheck(Vec<String>),
     Ran(Vec<(String, Option<Verdict>)>),
@@ -137,97 +130,29 @@ fn run_examples(
     manifest_text: &str,
     timeout: Duration,
 ) -> Run {
-    let (tx, rx) = mpsc::channel();
-    let (dir, file, source, manifest_text) = (
-        dir.to_path_buf(),
-        file.to_string(),
-        source.to_string(),
-        manifest_text.to_string(),
-    );
-    std::thread::spawn(move || {
-        let project = match check_project(&dir, &file, &source, "kavach.toml", &manifest_text) {
-            Ok(p) => p,
-            Err(reports) => {
-                let msgs = reports
-                    .iter()
-                    .map(|r| {
-                        let line = kavach_syntax::span::LineIndex::new(&r.text)
-                            .line_col(r.diagnostic.span.start as usize)
-                            .line;
-                        format!(
-                            "error[{}] at {}:{line}: {}",
-                            r.diagnostic.code.as_str(),
-                            r.file,
-                            r.diagnostic.message
-                        )
-                    })
-                    .collect();
-                let _ = tx.send(Msg::DoesNotCheck(msgs));
-                return;
-            }
-        };
-        let examples: Vec<_> = project
-            .program
-            .items
-            .iter()
-            .filter_map(|i| match i {
-                Item::Example(e) => Some(e.clone()),
-                _ => None,
-            })
-            .collect();
-        let _ = tx.send(Msg::Titles(
-            examples.iter().map(|e| e.name.text.clone()).collect(),
-        ));
-        for e in &examples {
-            let mut io = Io::new(b"");
-            let verdict = run_example(&project.program, &project.checked, e, &mut io);
-            if tx.send(Msg::Verdict(verdict)).is_err() {
-                return;
-            }
-        }
-    });
-    let titles = match rx.recv_timeout(timeout) {
-        Ok(Msg::DoesNotCheck(m)) => return Run::DoesNotCheck(m),
-        Ok(Msg::Titles(t)) => t,
-        Ok(Msg::Verdict(_)) | Err(_) => {
-            return Run::DoesNotCheck(vec!["the checker did not finish".into()]);
-        }
-    };
-    let mut out = Vec::new();
-    let mut alive = true;
-    for t in titles {
-        let v = if alive {
-            match rx.recv_timeout(timeout) {
-                Ok(Msg::Verdict(v)) => Some(v),
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    alive = false;
-                    Some(Verdict::Trapped(format!(
-                        "did not finish within {} second{}",
-                        timeout.as_secs(),
-                        s(timeout.as_secs() as usize)
-                    )))
-                }
-                _ => {
-                    alive = false;
-                    Some(Verdict::Trapped(
-                        "the interpreter stopped unexpectedly".into(),
-                    ))
-                }
-            }
-        } else {
-            None
-        };
-        out.push((t, v));
-    }
-    Run::Ran(out)
-}
-
-fn verdict_text(v: &Option<Verdict>) -> (bool, String) {
-    match v {
-        Some(Verdict::Holds) => (true, "holds".into()),
-        Some(Verdict::Broken) => (false, "it evaluated to false".into()),
-        Some(Verdict::Trapped(m)) => (false, format!("it stopped: {m}")),
-        None => (false, "not run: an earlier example did not finish".into()),
+    match check_project(dir, file, source, "kavach.toml", manifest_text) {
+        Err(reports) => Run::DoesNotCheck(
+            reports
+                .iter()
+                .map(|r| {
+                    let line = kavach_syntax::span::LineIndex::new(&r.text)
+                        .line_col(r.diagnostic.span.start as usize)
+                        .line;
+                    format!(
+                        "error[{}] at {}:{line}: {}",
+                        r.diagnostic.code.as_str(),
+                        r.file,
+                        r.diagnostic.message
+                    )
+                })
+                .collect(),
+        ),
+        Ok(p) => Run::Ran(
+            kavach_interp::run_examples(&p.program, &p.checked, timeout)
+                .into_iter()
+                .map(|(e, v)| (e.name.text, v))
+                .collect(),
+        ),
     }
 }
 
@@ -523,7 +448,7 @@ pub fn review(input: &Input) -> (String, bool) {
                     if ok {
                         "the old version still holds on the new code".into()
                     } else {
-                        format!("the old version NO LONGER HOLDS on the new code ({text})")
+                        format!("the old version NO LONGER HOLDS on the new code: {text}")
                     }
                 }
             };

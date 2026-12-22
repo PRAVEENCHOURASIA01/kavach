@@ -67,18 +67,18 @@ Functions: 1 new, 1 changed, 0 removed, 1 unchanged
 
 Promises (examples): 1 of 2 hold
   ok    "one percent per day late"
-  FAIL  "early payment gets no fee": it evaluated to false
+  FAIL  "early payment gets no fee": it evaluated to false; the left side of `==` is -1000, the right side is 0
   not called by any example: send_reminder
 
 Old promises removed or changed by this change: 2
   removed "no fee when paid on time": the old version still holds on the new code
-  removed "negative days are not late": the old version NO LONGER HOLDS on the new code (it evaluated to false)
+  removed "negative days are not late": the old version NO LONGER HOLDS on the new code: it evaluated to false; the left side of `==` is -500, the right side is 0
 
 Needs a human look (4):
   - new permission net.connect("mail.example.com:443"): send HTTP requests to mail.example.com:443
   - promise "early payment gets no fee" does not hold
   - promise "no fee when paid on time" was removed: the old version still holds on the new code
-  - promise "negative days are not late" was removed: the old version NO LONGER HOLDS on the new code (it evaluated to false)
+  - promise "negative days are not late" was removed: the old version NO LONGER HOLDS on the new code: it evaluated to false; the left side of `==` is -500, the right side is 0
 
 Result: NOT READY. It does not check, or a promise above does not hold.
 ```
@@ -96,8 +96,17 @@ Be clear about the limits, so the report is trusted for the right things:
 - **Function changes are textual.** "body changed" means the text of the body changed, ignoring whitespace. It doesn't say whether the behaviour changed; the examples do that.
 - An example that never finishes is stopped after the timeout. The examples after it in the same program are reported as not run.
 
+## Before the review: the assistant fixes broken promises first
+
+`kavach check`, `kavach-agent` and the MCP server's `kavach_check` run the examples too. A broken one is error E0501, and the message shows both sides of the failed comparison:
+
+```
+error[E0501]: example "doubles" does not hold: it evaluated to false; the left side of `==` is 7, the right side is 10
+```
+
+So the assistant sees the failure and fixes it before a person is asked to review anything. The error tells it to fix the code, not the example. If it edits or deletes the example anyway, `kavach review` shows that and runs the old version against the new code.
+
 ## Next steps
 
 - `ensures` on functions: a promise checked on every call, not just on chosen inputs.
-- Running the examples inside `kavach-agent` and `kavach-mcp`, so that the assistant fixes a broken promise before a person ever sees it.
 - `--json` and Markdown output for CI and for pull request comments.

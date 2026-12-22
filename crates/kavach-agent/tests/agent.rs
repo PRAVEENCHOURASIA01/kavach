@@ -387,3 +387,20 @@ fn version_and_help_exit_zero() {
     assert!(out.status.success());
     assert!(String::from_utf8(out.stdout).unwrap().starts_with("usage:"));
 }
+
+#[test]
+fn a_broken_example_goes_back_to_the_model_with_both_sides() {
+    let p = Project::new("promise");
+    let broken = "```kavach\nfn double(n: Int) -> Int {\n    n + 2\n}\n\nexample \"doubles\" {\n    double(5) == 10\n}\n\nfn main() -> Unit needs stdout {\n    stdout.println(int.to_str(double(5)));\n}\n```";
+    let fixed = broken.replace("n + 2", "n * 2");
+    let ollama = FakeOllama::start(vec![broken.into(), fixed]);
+    let out = p.solve(&ollama.host(), &[]);
+    assert_eq!(code(&out), 0, "{}", text(&out));
+    assert!(text(&out).contains("solved in 2 attempts"));
+    let feedback = last_user_message(&ollama.requests()[1]);
+    assert!(
+        feedback.contains("\"code\":\"E0501\"")
+            && feedback.contains("the left side of `==` is 7, the right side is 10"),
+        "{feedback}"
+    );
+}

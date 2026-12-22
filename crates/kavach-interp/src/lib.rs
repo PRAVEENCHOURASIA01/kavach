@@ -240,8 +240,19 @@ fn str_list<'x>(parts: impl Iterator<Item = &'x str>) -> Value {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
     Holds,
-    Broken,
+    Broken(Option<String>),
     Trapped(String),
+}
+
+fn show(v: &Value) -> String {
+    match v {
+        Value::Int(n) => n.to_string(),
+        Value::Dec(d) => d.render(),
+        Value::Bool(b) => b.to_string(),
+        Value::Str(s) => kavach_perm::quote(s),
+        Value::Unit => "()".into(),
+        _ => "a value that cannot be shown".into(),
+    }
 }
 
 pub fn run_example(
@@ -251,13 +262,115 @@ pub fn run_example(
     io: &mut Io,
 ) -> Verdict {
     let mut it = Interp::new(program, &checked.env, io);
-    it.scopes = vec![HashMap::new()];
-    match it.block(&example.body) {
+    let result = it.block(&example.body);
+    match result {
         Ok(Value::Bool(true)) | Err(Flow::Return(Value::Bool(true))) => Verdict::Holds,
-        Ok(_) | Err(Flow::Return(_)) => Verdict::Broken,
+        Ok(_) => Verdict::Broken(it.sides(&example.body)),
+        Err(Flow::Return(_)) => Verdict::Broken(None),
         Err(Flow::Trap(m)) => Verdict::Trapped(m),
         Err(_) => Verdict::Trapped("control flow escaped the example".into()),
     }
+}
+
+pub fn run_examples(
+    program: &Program,
+    checked: &CheckResult,
+    timeout: std::time::Duration,
+) -> Vec<(ExampleDecl, Option<Verdict>)> {
+    let examples: Vec<ExampleDecl> = program
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Example(e) => Some(e.clone()),
+            _ => None,
+        })
+        .collect();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (program, checked, list) = (program.clone(), checked.clone(), examples.clone());
+    std::thread::spawn(move || {
+        for e in &list {
+            let mut io = Io::new(b"");
+            let verdict = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run_example(&program, &checked, e, &mut io)
+            }))
+            .unwrap_or_else(|_| Verdict::Trapped("the interpreter failed".into()));
+            if tx.send(verdict).is_err() {
+                return;
+            }
+        }
+    });
+    let mut out = Vec::new();
+    let mut alive = true;
+    for e in examples {
+        let v = if alive {
+            match rx.recv_timeout(timeout) {
+                Ok(v) => Some(v),
+                Err(_) => {
+                    alive = false;
+                    let secs = timeout.as_secs();
+                    Some(Verdict::Trapped(format!(
+                        "did not finish within {secs} second{}",
+                        if secs == 1 { "" } else { "s" }
+                    )))
+                }
+            }
+        } else {
+            None
+        };
+        out.push((e, v));
+    }
+    out
+}
+
+pub fn verdict_text(v: &Option<Verdict>) -> (bool, String) {
+    match v {
+        Some(Verdict::Holds) => (true, "holds".into()),
+        Some(Verdict::Broken(None)) => (false, "it evaluated to false".into()),
+        Some(Verdict::Broken(Some(d))) => (false, format!("it evaluated to false; {d}")),
+        Some(Verdict::Trapped(m)) => (false, format!("it stopped: {m}")),
+        None => (false, "not run: an earlier example did not finish".into()),
+    }
+}
+
+pub const EXAMPLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+pub fn promise_reports(
+    program: &Program,
+    checked: &CheckResult,
+    file: &str,
+    source: &str,
+) -> Vec<kavach_check::Report> {
+    broken_promises(program, checked, EXAMPLE_TIMEOUT)
+        .into_iter()
+        .map(|diagnostic| kavach_check::Report {
+            diagnostic,
+            file: file.to_string(),
+            text: source.to_string(),
+        })
+        .collect()
+}
+
+pub fn broken_promises(
+    program: &Program,
+    checked: &CheckResult,
+    timeout: std::time::Duration,
+) -> Vec<kavach_syntax::Diagnostic> {
+    run_examples(program, checked, timeout)
+        .into_iter()
+        .filter_map(|(e, v)| {
+            let (ok, text) = verdict_text(&v);
+            (!ok).then(|| {
+                kavach_syntax::Diagnostic::new(
+                    kavach_syntax::Code::E0501,
+                    e.name.span,
+                    format!("example \"{}\" does not hold: {text}", e.name.text),
+                )
+                .with_suggestion(
+                    "fix the code the example checks; change the example only if the promise itself is wrong, and tell the user you changed it",
+                )
+            })
+        })
+        .collect()
 }
 
 fn equal(a: &Value, b: &Value) -> bool {
@@ -336,6 +449,38 @@ impl<'a> Interp<'a> {
             .last_mut()
             .expect("scope")
             .insert(name.to_string(), v);
+    }
+
+    fn sides(&mut self, b: &Block) -> Option<String> {
+        let Some(Expr {
+            kind: ExprKind::Binary { op, lhs, rhs },
+            ..
+        }) = b.tail.as_deref()
+        else {
+            return None;
+        };
+        if !matches!(
+            op,
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+        ) {
+            return None;
+        }
+        self.scopes.push(HashMap::new());
+        let mut run = || -> R<(Value, Value)> {
+            for st in &b.stmts {
+                self.stmt(st)?;
+            }
+            Ok((self.expr(lhs)?, self.expr(rhs)?))
+        };
+        let r = run();
+        self.scopes.pop();
+        let (l, r) = r.ok()?;
+        Some(format!(
+            "the left side of `{}` is {}, the right side is {}",
+            op.text(),
+            show(&l),
+            show(&r)
+        ))
     }
 
     fn block(&mut self, b: &Block) -> R<Value> {

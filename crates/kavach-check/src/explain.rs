@@ -75,6 +75,9 @@ pub fn explain(code: &str) -> Option<&'static str> {
         "E0401" => {
             "E0401 manifest.invalid\n\nkavach.toml is missing, is not valid TOML, or has an unknown section or key, or a value of the wrong type. It needs `[package]` with `name = \"...\"`; `[permissions]` may contain fs_read, fs_write, net_connect, env_read (lists of strings) and clock, random, stdout, stdin (true or false)."
         }
+        "E0501" => {
+            "E0501 promise.does_not_hold\n\nAn `example` block evaluated to false, trapped, or did not finish in time. When the block ends in a comparison such as `f(2) == 4`, the message shows both sides. Fix the code the example checks. Change the example only if the promise itself was wrong, and say so: `kavach review` shows every removed or edited example and runs its old version against the new code."
+        }
         _ => return None,
     })
 }

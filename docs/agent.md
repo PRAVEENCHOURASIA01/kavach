@@ -15,7 +15,7 @@ The `reference` command prints the reference's size in bytes and, with `--model`
 1. **System prompt.** [llm-reference.md](llm-reference.md) plus the answer rules. The reference is 2,300 tokens in qwen2.5-coder's tokenizer, as `prompt_eval_count` from Ollama reports.
 2. **Task message.** The task text plus the read-only `kavach.toml`.
 3. **Reply.**
-   - One ```` ```kavach ```` block is checked in-process, with the same code as `kavach check --json`.
+   - One ```` ```kavach ```` block is checked in-process, with the same code as `kavach check --json`. That includes running its `example` blocks, so a broken promise (E0501) goes back to the model with both sides of the failed comparison.
    - If it fails, the next message carries the JSON errors, the same errors with their source lines, and a note when the program repeats an earlier attempt. Only the latest attempt is kept in the conversation, to fit small contexts.
 4. **Stops.** The loop ends when:
    - the program passes (exit 0);

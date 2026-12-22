@@ -27,6 +27,7 @@ pub enum Code {
     E0311,
     E0312,
     E0401,
+    E0501,
 }
 
 impl Code {
@@ -57,6 +58,7 @@ impl Code {
             Code::E0311 => "E0311",
             Code::E0312 => "E0312",
             Code::E0401 => "E0401",
+            Code::E0501 => "E0501",
         }
     }
 
@@ -87,6 +89,7 @@ impl Code {
             Code::E0311 => "perm.non_literal_argument",
             Code::E0312 => "perm.invalid_url",
             Code::E0401 => "manifest.invalid",
+            Code::E0501 => "promise.does_not_hold",
         }
     }
 }

@@ -34,7 +34,7 @@ every run is logged to ~/.cache/kavach/mcp-audit.jsonl.
 const WORKFLOW: &str = "How to use Kavach through these tools:
 
 1. Write a complete Kavach program with `fn main`, following the reference below. Kavach is not Rust or Python: read the \"Not in Kavach\" list.
-2. Call kavach_check with the program as `source`. Fix every diagnostic until it returns [].
+2. Add an `example` block for each function you write, including edge cases. Call kavach_check with the program as `source`; it also runs the examples. Fix every diagnostic until it returns []. For E0501, fix the code, not the example, unless the example itself was wrong; then tell the user.
 3. Call kavach_run with the same `source`. File paths are relative to the project folder, such as \"./data/in.csv\". Every function declares the permissions it uses in `needs`.
 4. If a diagnostic says the project does not grant a permission (E0307, E0308), decide whether the user's request needs it. If it does, call kavach_request_permissions with the permissions from `missing_permissions` and a one-line reason. The user decides. Never edit kavach.toml, and never work around a refusal.
 5. kavach_permissions shows what programs in the project may do.";
@@ -360,7 +360,15 @@ impl<R: BufRead, W: Write> Server<R, W> {
         let (file, source) = program(args, &p.dir)?;
         Ok(
             match check_project(&p.dir, &file, &source, "kavach.toml", &p.text) {
-                Ok(_) => "[]".into(),
+                Ok(c) => {
+                    let broken =
+                        kavach_interp::promise_reports(&c.program, &c.checked, &file, &source);
+                    if broken.is_empty() {
+                        "[]".into()
+                    } else {
+                        diagnostics(&broken)
+                    }
+                }
                 Err(r) => diagnostics(&r),
             },
         )
@@ -387,6 +395,17 @@ impl<R: BufRead, W: Write> Server<R, W> {
                 );
             }
         };
+        let broken =
+            kavach_interp::promise_reports(&checked.program, &checked.checked, &file, &source);
+        if !broken.is_empty() {
+            return text(
+                format!(
+                    "An example in the program does not hold, so it was not run.\n{}",
+                    diagnostics(&broken)
+                ),
+                true,
+            );
+        }
         if let Err(e) = self.ensure_approved(&p) {
             return text(e, true);
         }

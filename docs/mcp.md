@@ -41,8 +41,8 @@ claude mcp add kavach -- ~/.local/bin/kavach-mcp --root ~/kavach-work
 | tool | what it does |
 |---|---|
 | `kavach_reference` | the language reference and this workflow, for the assistant |
-| `kavach_check` | checks a program (`source`, or a `.kv` `file` in the project) against the project's `kavach.toml` and `kavach.lock`; returns diagnostics as JSON, `[]` when it checks |
-| `kavach_run` | checks, compiles and runs the program in the project folder, under the approved permissions only. Returns the exit code, stdout, and every file, network and environment access with `ok` or `denied` |
+| `kavach_check` | checks a program (`source`, or a `.kv` `file` in the project) against the project's `kavach.toml` and `kavach.lock`; then runs the program's `example` blocks; returns diagnostics as JSON, with a broken example as E0501, and `[]` when it checks |
+| `kavach_run` | checks the program and its examples, then compiles and runs it in the project folder, under the approved permissions only. Returns the exit code, stdout, and every file, network and environment access with `ok` or `denied` |
 | `kavach_permissions` | what programs in the project may do, in plain words, and whether you approved it |
 | `kavach_request_permissions` | asks you for more permissions, written like `fs.read("./reports")` |
 | `kavach_explain` | explains a diagnostic code |

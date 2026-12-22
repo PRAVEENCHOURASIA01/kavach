@@ -55,7 +55,7 @@ For Claude Desktop, add it to `claude_desktop_config.json`, using absolute paths
 
 AI writes code faster than people can review it. `kavach review` turns a change into a short report that the machine has checked: what the code can touch, which permissions the change adds, which functions changed, and whether every promise still holds.
 
-Promises are `example` blocks in the program, such as `example "no fee when paid on time" { late_fee(50000, 0) == 0 }`. They can't use permissions, so they are safe to run on every change. If a change deletes or edits a promise, the review runs the old version against the new code too, so an assistant can't quietly weaken a test to make it pass.
+Promises are `example` blocks in the program, such as `example "no fee when paid on time" { late_fee(50000, 0) == 0 }`. They can't use permissions, so they are safe to run on every change. `kavach check` and the MCP server run them too, so an assistant sees a broken promise, with the values on both sides, and fixes it before you review anything. If a change deletes or edits a promise, the review runs the old version against the new code too, so an assistant can't quietly weaken a test to make it pass.
 
 ```
 kavach review --base main main.kv

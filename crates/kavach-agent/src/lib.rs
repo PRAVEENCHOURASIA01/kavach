@@ -307,8 +307,20 @@ pub fn solve(config: &Config, log: &mut dyn FnMut(&str)) -> Result<Run, (u8, Str
             }
             Answer::Program(source) => {
                 io(write(&adir.join("main.kv"), &source))?;
-                let reports =
+                let mut reports =
                     kavach_check::check_file("main.kv", &source, "kavach.toml", Some(&manifest));
+                if reports.is_empty()
+                    && let Ok(m) = kavach_check::parse_manifest(&manifest)
+                {
+                    let parsed = kavach_syntax::parse(&source);
+                    let checked = kavach_check::check_program_with(&parsed.program, Some(&m));
+                    reports = kavach_interp::promise_reports(
+                        &parsed.program,
+                        &checked,
+                        "main.kv",
+                        &source,
+                    );
+                }
                 let json_lines: Vec<String> = reports.iter().map(|r| r.to_json()).collect();
                 io(write(
                     &adir.join("diagnostics.json"),

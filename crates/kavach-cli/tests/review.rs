@@ -98,11 +98,11 @@ fn a_change_that_breaks_and_deletes_promises_is_not_ready() {
         "+ send_reminder(customer: Str) -> Unit  needs net.connect(\"mail.example.com:443\")  [new]",
         "Promises (examples): 1 of 2 hold",
         "ok    \"one percent per day late\"",
-        "FAIL  \"early payment gets no fee\": it evaluated to false",
+        "FAIL  \"early payment gets no fee\": it evaluated to false; the left side of `==` is -1000, the right side is 0",
         "not called by any example: send_reminder",
         "Old promises removed or changed by this change: 2",
         "removed \"no fee when paid on time\": the old version still holds on the new code",
-        "removed \"negative days are not late\": the old version NO LONGER HOLDS on the new code (it evaluated to false)",
+        "removed \"negative days are not late\": the old version NO LONGER HOLDS on the new code: it evaluated to false; the left side of `==` is -500, the right side is 0",
         "Result: NOT READY",
     ] {
         assert!(out.contains(want), "missing {want:?} in\n{out}");
@@ -206,5 +206,26 @@ fn a_program_that_does_not_check_runs_no_promises() {
             && out.contains("error[E0201] at main.kv:2: unknown name `nope`")
             && out.contains("not run, because the program does not check"),
         "{out}"
+    );
+}
+
+#[test]
+fn kavach_check_runs_the_examples() {
+    let dir = temp("check");
+    write(
+        &dir,
+        "fn double(n: Int) -> Int {\n    n + 2\n}\n\nexample \"doubles\" {\n    double(5) == 10\n}\n\nfn main() -> Unit {}\n",
+        "[package]\nname = \"d\"\n",
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_kavach"))
+        .args(["check", "main.kv"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("error[E0501]: example \"doubles\" does not hold: it evaluated to false; the left side of `==` is 7, the right side is 10"),
+        "{err}"
     );
 }

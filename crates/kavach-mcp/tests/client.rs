@@ -461,3 +461,24 @@ fn version_and_help_exit_zero() {
     assert!(out.status.success());
     assert!(String::from_utf8(out.stdout).unwrap().starts_with("usage:"));
 }
+
+#[test]
+fn a_broken_example_fails_the_check_and_blocks_the_run() {
+    let h = home("promise");
+    let root = temp("promise-ws").join("work");
+    let mut c = Client::start(&h, Some(&root), false);
+    let source = "fn double(n: Int) -> Int {\n    n + 2\n}\n\nexample \"doubles\" {\n    double(5) == 10\n}\n\nfn main() -> Unit needs stdout {\n    stdout.println(\"ran\");\n}\n";
+    let (out, err) = c.tool("kavach_check", json!({"source": source}));
+    assert!(
+        !err && out.contains("E0501") && out.contains("the left side of `==` is 7"),
+        "{out}"
+    );
+    let (out, err) = c.tool("kavach_run", json!({"source": source}));
+    assert!(
+        err && out.contains("does not hold, so it was not run") && !out.contains("ran\\n"),
+        "{out}"
+    );
+    let fixed = source.replace("n + 2", "n * 2");
+    let (out, err) = c.tool("kavach_check", json!({"source": fixed}));
+    assert!(!err && out.trim() == "[]", "{out}");
+}
