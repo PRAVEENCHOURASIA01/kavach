@@ -61,7 +61,7 @@ Promises are `example` blocks in the program, such as `example "no fee when paid
 kavach review --base main main.kv
 ```
 
-The report ends with what needs a human decision, such as a new network host, and exits with 1 if the program doesn't check or a promise fails. [docs/review.md](docs/review.md) shows a full report and is honest about the limits: examples are spot checks, not proofs.
+The report ends with what needs a human decision, such as a new network host, and exits with 1 if the program doesn't check or a promise fails. With `--markdown` it becomes a pull request comment; docs/review.md has a ready GitHub Actions workflow. [docs/review.md](docs/review.md) shows a full report and is honest about the limits: examples are spot checks, not proofs.
 
 ## Try the language (about 5 minutes)
 

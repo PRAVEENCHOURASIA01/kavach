@@ -15,7 +15,7 @@ const USAGE: &str = "usage:
   kavach build <file.kv> [-o <out.wasm>]
   kavach run [--seed <n>] <file.kv>
   kavach explain <code>
-  kavach review [--base <git-rev> | --base-file <old.kv>] [--timeout <seconds>] <file.kv>
+  kavach review [--base <git-rev> | --base-file <old.kv>] [--timeout <seconds>] [--markdown] <file.kv>
                                        (what a change can touch and which promises hold)
   kavach lock [--check] [dir]          (hash dependencies into kavach.lock)
   kavach approve [dir]                 (review and approve a project's permissions for kavach-mcp)
@@ -583,12 +583,14 @@ fn review_cmd(args: &[String]) -> ExitCode {
     let mut base_rev = None;
     let mut base_file = None;
     let mut timeout = 10;
+    let mut markdown = false;
     let mut files = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--base" => base_rev = it.next().cloned(),
             "--base-file" => base_file = it.next().cloned(),
+            "--markdown" => markdown = true,
             "--timeout" => match it.next().and_then(|t| t.parse::<u64>().ok()) {
                 Some(t) if t > 0 => timeout = t,
                 _ => {
@@ -660,9 +662,13 @@ fn review_cmd(args: &[String]) -> ExitCode {
         ledger: &ledger,
         timeout: std::time::Duration::from_secs(timeout),
     };
-    let (report, ok) = review::review(&input);
-    print!("{report}");
-    if ok {
+    let r = review::review(&input);
+    if markdown {
+        print!("{}", review::markdown(&r));
+    } else {
+        print!("{}", review::text(&r));
+    }
+    if r.ok {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)

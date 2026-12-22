@@ -229,3 +229,62 @@ fn kavach_check_runs_the_examples() {
         "{err}"
     );
 }
+
+#[test]
+fn markdown_for_pull_requests() {
+    let cfg = temp("cfg6");
+    let old = temp("old6");
+    let new = temp("new6");
+    write(&old, OLD, STDOUT_ONLY);
+    write(&new, NEW, WITH_MAIL);
+    let base = old.join("main.kv");
+    let (code, out) = review(
+        &cfg,
+        &new,
+        &[
+            "--markdown",
+            "--base-file",
+            base.to_str().unwrap(),
+            "main.kv",
+        ],
+    );
+    assert_eq!(code, 1, "{out}");
+    for want in [
+        "## Kavach review of `main.kv` against `",
+        "**Not ready.** It does not check, or a promise below does not hold.",
+        "### Needs a human look\n\n- new permission net.connect\\(\"mail.example.com:443\"\\): send HTTP requests to mail.example.com:443\n",
+        "| `net.connect(\"mail.example.com:443\")` | send HTTP requests to mail.example.com:443 | **new** |",
+        "### Functions: 1 new, 1 changed, 0 removed, 1 unchanged",
+        "| changed | `late_fee(cents: Int, days_late: Int) -> Int` | nothing | body changed |",
+        "| ✅ | `one percent per day late` | holds |",
+        "| ❌ | `early payment gets no fee` | it evaluated to false; the left side of \\`==\\` is -1000, the right side is 0 |",
+        "| ❌ | `negative days are not late` | removed | the old version NO LONGER HOLDS on the new code: it evaluated to false; the left side of \\`==\\` is -500, the right side is 0 |",
+        "Not called by any example: `send_reminder`",
+    ] {
+        assert!(out.contains(want), "missing {want:?} in\n{out}");
+    }
+}
+
+#[test]
+fn markdown_does_not_let_program_text_inject_markup() {
+    let cfg = temp("cfg7");
+    let dir = temp("inject");
+    write(
+        &dir,
+        "fn id(n: Int) -> Int {\n    n\n}\n\nexample \"a | b @octocat <img src=x> `t` [l](http://e.example) www.e.example\" {\n    id(1) == 2\n}\n\nfn main() -> Unit {}\n",
+        "[package]\nname = \"h\"\n",
+    );
+    let (code, out) = review(&cfg, &dir, &["--markdown", "main.kv"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains(
+            "| ❌ | `a \\| b @octocat <img src=x> 't' [l](http://e.example) www.e.example` |"
+        ),
+        "{out}"
+    );
+    let attention = out.lines().find(|l| l.starts_with("- promise")).unwrap();
+    assert_eq!(
+        attention,
+        "- promise \"a \\| b @&#8203;octocat \\<img src=x\\> \\`t\\` \\[l\\]\\(http:&#8203;//e.example\\) www&#8203;.e.example\" does not hold"
+    );
+}

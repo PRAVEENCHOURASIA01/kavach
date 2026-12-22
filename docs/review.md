@@ -41,7 +41,7 @@ kavach review --base main main.kv              # compared with the git branch, t
 kavach review --base-file old/main.kv main.kv  # compared with another copy of the file
 ```
 
-With `--base`, the old `main.kv` and `kavach.toml` are read from git, from the same directory. `--timeout <seconds>` limits each example; the default is 10.
+With `--base`, the old `main.kv` and `kavach.toml` are read from git, from the same directory. `--timeout <seconds>` limits each example; the default is 10. `--markdown` writes the same report as Markdown for a pull request comment (see below).
 
 The exit code is 0 when the program checks and every promise holds, old ones included. It is 1 otherwise, and 64 for a usage error, such as a base that is not a commit. New permissions do not fail the review on their own. They are listed under "Needs a human look", because only a person can decide them.
 
@@ -96,6 +96,51 @@ Be clear about the limits, so the report is trusted for the right things:
 - **Function changes are textual.** "body changed" means the text of the body changed, ignoring whitespace. It doesn't say whether the behaviour changed; the examples do that.
 - An example that never finishes is stopped after the timeout. The examples after it in the same program are reported as not run.
 
+## In pull requests
+
+`kavach review --markdown` writes the report as GitHub Markdown: the verdict and "Needs a human look" first, then tables of permissions, functions, promises and old promises. Text that comes from the program, such as example descriptions, is escaped. An AI-written description can't add links, images, HTML or `@mentions` to the comment.
+
+This workflow posts the report on every pull request that changes a Kavach file, and updates the same comment on later pushes. Change `app/main.kv` to your program. It needs a Kavach release that has `kavach review`, which is newer than v0.3.0.
+
+```yaml
+name: kavach review
+on:
+  pull_request:
+    paths: ["**/*.kv", "**/kavach.toml"]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install Kavach
+        run: curl -fsSL https://github.com/PRAVEENCHOURASIA01/kavach/releases/latest/download/install.sh | sh
+      - name: Review
+        id: review
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          status=0
+          ~/.local/bin/kavach review --markdown --base "origin/$BASE" app/main.kv > review.md || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+      - name: Comment on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh pr comment "$PR" --body-file review.md --edit-last --create-if-none
+      - name: Fail when not ready
+        if: steps.review.outputs.status != '0'
+        run: exit 1
+```
+
+- **Forks.** For a pull request from a fork, GitHub gives the workflow a read-only token, so the comment step fails. The review itself and the pass or fail result still work. Don't switch to `pull_request_target` to get around this: it would run the fork's code with a token that can write to your repository.
+- **More than one program.** Run the review step once per `main.kv`, and join the reports into one comment.
+- **Not tried on a live pull request yet.** The Markdown was checked with GitHub's own renderer (`gh api /markdown`), and the commands were run locally, but this workflow has not run on a real pull request.
+
 ## Before the review: the assistant fixes broken promises first
 
 `kavach check`, `kavach-agent` and the MCP server's `kavach_check` run the examples too. A broken one is error E0501, and the message shows both sides of the failed comparison:
@@ -109,4 +154,4 @@ So the assistant sees the failure and fixes it before a person is asked to revie
 ## Next steps
 
 - `ensures` on functions: a promise checked on every call, not just on chosen inputs.
-- `--json` and Markdown output for CI and for pull request comments.
+- `--json` output for other tools.
