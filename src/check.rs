@@ -5,9 +5,9 @@ use crate::saved::{Keys, Saved};
 use crate::inputs::{Inputs, shrink, size};
 use crate::interp::{Returned, Stop, StopKind, Value, fill_in, holds, observe, run};
 use crate::solver::{self, Answer, Answers};
-use crate::wasm::{Ending, Program, compile};
+use crate::wasm::{Binary, Ending, Program, compile};
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The built-in rule that every function has.
@@ -68,6 +68,9 @@ pub struct Results {
     pub compiled: Compiled,
     /// How many inputs each rule passed, even when it was proved.
     pub passed: Vec<usize>,
+    /// The current run reused the complete check of this function.
+    #[serde(skip)]
+    pub cache_hit: bool,
 }
 
 impl Results {
@@ -106,7 +109,7 @@ pub fn not_checked(f: &Function, why: &str) -> Results {
     let rules = rules(f).map(|(name, formula)| RuleResult { name, formula, outcome: Outcome::NotChecked { why: why.to_string() } });
     let rules: Vec<_> = rules.collect();
     let passed = vec![0; rules.len()];
-    Results { rules, compiled: Compiled::NotCompared { why: why.to_string() }, passed }
+    Results { rules, compiled: Compiled::NotCompared { why: why.to_string() }, passed, cache_hit: false }
 }
 
 fn rules(f: &Function) -> impl Iterator<Item = (String, Option<String>)> + '_ {
@@ -133,19 +136,19 @@ struct Tried {
 /// Check every function, several at a time. `skip` can give a reason not to
 /// check one. The results are in the same order as the functions.
 pub fn check_all(project: &Project, skip: impl Fn(&Function) -> Option<String> + Sync, saved: &mut Saved) -> Vec<Results> {
-    let binary = compile(project);
+    let binary = OnceLock::new();
     let keys = Keys::new(project, saved.tools());
     let next = AtomicUsize::new(0);
     let done: Mutex<Vec<Option<Results>>> = Mutex::new(vec![None; project.functions.len()]);
     let news = Mutex::new(saved.empty_copy());
     let work = || {
-        let mut program = Program::load(&binary);
+        let mut program = None;
         loop {
             let i = next.fetch_add(1, Ordering::Relaxed);
             let Some(f) = project.functions.get(i) else { return };
             let results = match skip(f) {
                 Some(why) => not_checked(f, &why),
-                None => check_one(project, f, &mut program, saved, &keys, &news),
+                None => check_one(project, f, &mut program, &binary, saved, &keys, &news),
             };
             done.lock().expect("no thread panicked")[i] = Some(results);
         }
@@ -163,11 +166,16 @@ pub fn check_all(project: &Project, skip: impl Fn(&Function) -> Option<String> +
 }
 
 /// Use whatever saved work still applies, and do the rest.
-fn check_one(project: &Project, f: &Function, program: &mut Program, saved: &Saved, keys: &Keys, news: &Mutex<Saved>) -> Results {
-    if let Some(results) = saved.results(keys, f) {
+fn check_one(project: &Project, f: &Function, program: &mut Option<Program>, binary: &OnceLock<Binary>, saved: &Saved, keys: &Keys, news: &Mutex<Saved>) -> Results {
+    if let Some(mut results) = saved.results(keys, f) {
+        results.cache_hit = true;
+        for (rule, (name, _)) in results.rules.iter_mut().zip(rules(f)) {
+            rule.name = name;
+        }
         news.lock().expect("no thread panicked").keep(keys, f, saved.answers(keys, f), Some(results.clone()));
         return results;
     }
+    let program = program.get_or_insert_with(|| Program::load(binary.get_or_init(|| compile(project))));
     let old = saved.answers(keys, f);
     let answers = old.clone().or_else(|| f.missing_code.is_none().then(|| solver::ask(project, f)));
     let results = check_with(project, f, program, answers.as_ref());
@@ -298,12 +306,13 @@ fn check_with(project: &Project, f: &Function, program: &mut Program, answers: O
     let mut broken: Vec<Option<Vec<Value>>> = vec![None; proofs.len()];
     let mut unclear: Vec<Option<String>> = vec![None; proofs.len()];
     let mut different: Option<Vec<Value>> = None;
-    let (mut allowed, mut misses, mut compared) = (0, 0, 0);
+    let (mut allowed, mut misses, mut compared, mut examined) = (0, 0, 0, 0);
     for input in Inputs::new(f, hints) {
         misses += 1;
         if misses > MAX_MISSES {
             break;
         }
+        examined += 1;
         let tried = match try_input(project, f, &input, &invariants) {
             Ok(None) => continue,
             Ok(Some(tried)) => tried,
@@ -345,7 +354,7 @@ fn check_with(project: &Project, f: &Function, program: &mut Program, answers: O
         }
     }
 
-    let enough = Inputs::total(f).unwrap_or(ENOUGH).min(ENOUGH);
+    let enough = Inputs::total(f).map_or(ENOUGH, |total| if total == examined { allowed.max(1) } else { total }).min(ENOUGH);
     let mut outcomes: Vec<Outcome> = Vec::new();
     for (k, proof) in proofs.iter().enumerate() {
         outcomes.push(if let Some(input) = &broken[k] {
@@ -382,7 +391,7 @@ fn check_with(project: &Project, f: &Function, program: &mut Program, answers: O
         Compiled::Same { inputs: compared }
     };
     let rules = rules(f).zip(outcomes).map(|((name, formula), outcome)| RuleResult { name, formula, outcome }).collect();
-    Results { rules, compiled, passed }
+    Results { rules, compiled, passed, cache_hit: false }
 }
 
 /// A rule about `result` means little if the function might not return one.

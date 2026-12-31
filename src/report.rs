@@ -276,6 +276,7 @@ fn function_json(c: &Checked) -> Json {
         "file": f.file,
         "line": f.pos.line,
         "result": word(c.rank()),
+        "reused_result": c.results.cache_hit,
         "approval": approval,
         "next": next,
         "failed_attempts": c.attempts,

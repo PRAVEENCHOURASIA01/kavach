@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const FOLDER: &str = ".kavach";
 
@@ -138,15 +137,23 @@ impl Keys {
 /// Exactly which Kavach and which Z3 are in use. A new build of either makes
 /// every saved result unusable.
 fn tools() -> String {
-    let kavach = std::env::current_exe().and_then(std::fs::read).map(|bytes| Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>());
-    let version = Command::new("z3").arg("--version").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let digest = |path| std::fs::read(path).map(|bytes| Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let kavach = std::env::current_exe().and_then(digest);
     let paths = std::env::var_os("PATH").unwrap_or_default();
-    let z3 = std::env::split_paths(&paths).map(|p| p.join("z3")).find_map(|p| std::fs::metadata(p).ok());
-    let z3 = z3.map(|m| (m.len(), m.modified().ok()));
-    match kavach {
-        Ok(kavach) => format!("{kavach} {version:?} {z3:?}"),
-        // Without knowing which Kavach this is, make sure nothing matches.
-        Err(_) => format!("unknown {:?}", std::time::SystemTime::now()),
+    let z3 = std::env::split_paths(&paths).map(|p| p.join("z3")).find(|p| {
+        let Ok(metadata) = p.metadata() else { return false };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+        }
+        #[cfg(not(unix))]
+        metadata.is_file()
+    }).map(digest).transpose();
+    match (kavach, z3) {
+        (Ok(kavach), Ok(z3)) => format!("{kavach} {z3:?}"),
+        // An unidentifiable tool makes the current run ineligible for reuse.
+        _ => format!("unknown {:?}", std::time::SystemTime::now()),
     }
 }
 
