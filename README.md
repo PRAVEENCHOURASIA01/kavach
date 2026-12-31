@@ -4,7 +4,7 @@ Kavach checks AI-written code against rules a person approved. It gives the assi
 
 ## Install
 
-Install [Rust](https://rustup.rs) and [Z3](https://github.com/Z3Prover/z3). On macOS, `brew install z3` installs the solver. From the `rebuild` checkout:
+Install [Rust](https://rustup.rs) and [Z3](https://github.com/Z3Prover/z3). On macOS, `brew install z3` installs the solver. From the `main` checkout:
 
 ```sh
 cargo install --locked --path .
