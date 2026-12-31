@@ -1,0 +1,17 @@
+// How many items to send now, when some of the stock is reserved for others.
+fn ship(wanted: Int, in_stock: Int, reserved: Int) -> Int
+  requires wanted >= 0
+  requires in_stock >= 0
+  requires reserved >= 0
+  ensures "never negative": result >= 0
+  ensures "never more than was ordered": result <= wanted
+  ensures "never touches the reserve": result > 0 implies result <= in_stock - reserved
+  ensures "ships everything when there is enough": wanted <= in_stock - reserved implies result == wanted
+  ensures "otherwise ships all that is free": 0 <= in_stock - reserved < wanted implies result == in_stock - reserved
+{
+  let free = in_stock - reserved
+  if wanted > free {
+    return free
+  }
+  return wanted
+}

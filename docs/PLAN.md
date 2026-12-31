@@ -1,6 +1,7 @@
 # Kavach plan
 
-Status: **waiting for approval**. Nothing below is built yet.
+Status: approved on 2026-12-31, with stop-on-overflow and a passphrase for `approve`.
+Step 1 of [the order of work](#7-order-of-work) is built. The [README](../README.md) says what works today.
 
 ## 1. The language in three programs
 
@@ -173,7 +174,7 @@ compiler, `wasmi`, the signing library, and your passphrase staying secret.
 
 Each step ends with passing tests and a working tool.
 
-1. **Thin version:** integers, `if`, one function, Z3, `check`, `approve`, one failure, one repair. I show you this.
+1. **Done. Thin version:** integers, `if`, one function, Z3, `check`, `approve`, one failure, one repair.
 2. WebAssembly, `run`, and comparing compiled results.
 3. Functions that call functions, saved results, attempt limit.
 4. Decimals and rounding.
@@ -183,9 +184,8 @@ Each step ends with passing tests and a working tool.
 8. MCP server, without `approve`.
 9. Evaluation, 10,000-line test, docs, clean-machine install test.
 
-## 8. Decisions needed
+## 8. Decisions made
 
-1. **Syntax:** approve the three programs above, or say what reads badly.
-2. **Overflow:** stop with an error (recommended), or numbers of unlimited size, which are simpler to
-   read but slower and harder to compile.
-3. **Passphrase for `approve`:** yes (recommended), or a simpler lock file that an AI could edit.
+1. **Syntax:** as in the three programs above.
+2. **Overflow:** stops with an error.
+3. **`approve`:** needs a passphrase.
