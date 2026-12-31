@@ -1,0 +1,13 @@
+{
+  "adult": "return age >= 18",
+  "clamp": "if n < lower { return lower }\nif n > upper { return upper }\nreturn n",
+  "signed-remainder": "return x % 7",
+  "tax": "return round(price * rate / 100, 2, half_up)",
+  "even-rounding": "return round(x, 1, half_even)",
+  "first-item": "return items[0]",
+  "first-scalar": "return text[0]",
+  "record-range": "return bounds.lower <= n <= bounds.upper",
+  "loop-count": "var count = 0\nfor i in 0..n\n  invariant count == i\n{\n  count = count + 1\n}\nreturn count",
+  "constant-list": "var items: List(Int) = []\nfor i in 0..n\n  invariant len(items) == i\n{\n  push(items, 2)\n}\nreturn items",
+  "invoice": "let base = round(total / parts, 2, down)\nvar remaining = total - base * parts\nvar payments: List(Decimal(2)) = []\nfor i in 0..parts\n  invariant len(payments) == i\n{\n  if remaining > 0.00 {\n    push(payments, base + 0.01)\n    remaining = remaining - 0.01\n  } else {\n    push(payments, base)\n  }\n}\nreturn payments"
+}

@@ -1,111 +1,57 @@
 # Kavach
 
-A small language that checks AI-written code against rules a person approved.
-You review a short list of rules. Kavach checks the code against them.
-
-**This is an early version.** It handles whole numbers, booleans, exact decimals, `let`, `var`,
-`if`, `return`, and calls between functions. [The plan](docs/PLAN.md) lists what comes next.
+Kavach checks AI-written code against rules a person approved. It gives the assistant a failing input and the rule it broke, so the assistant can repair the function body.
 
 ## Install
 
-You need [Rust](https://rustup.rs) and [Z3](https://github.com/Z3Prover/z3) (`brew install z3` on a Mac).
-From this folder:
+Install [Rust](https://rustup.rs) and [Z3](https://github.com/Z3Prover/z3). On macOS, `brew install z3` installs the solver. From the `rebuild` checkout:
 
-```bash
-cargo install --path .
+```sh
+cargo install --locked --path .
+kavach --version
 ```
 
-## Try it
+Kavach is written in Rust. Tagged enums and pattern matching fit a small compiler, and a single executable can run generated WebAssembly with Wasmi. Z3 is an external process.
 
-[`examples/ship/ship.kav`](examples/ship/ship.kav) decides how many items to send when some stock is
-reserved. Its rules are right, and its code looks right too.
+## Try the invoice demo
 
-**1. Approve the rules.** Read them, answer `y`, and choose a passphrase. Never give it to an AI.
+Follow the [invoice tutorial](docs/TUTORIAL.md) to approve the rules, catch a one-cent rounding error, apply the assistant's repair, and see Kavach block a later contract change.
 
-```bash
-kavach approve examples/ship
-```
+| Command | What it does |
+| --- | --- |
+| `kavach approve [folder]` | Review and sign new, changed or removed contracts at a terminal. |
+| `kavach check [folder]` | Check contracts and compare the interpreter with WebAssembly. Add `--json` for an assistant or `--fresh` to bypass saved results. |
+| `kavach run <folder> <function> [inputs]` | Check the entry preconditions and run the compiled function. |
+| `kavach review [folder]` | Show approval decisions, rule results and evidence of weak contracts. Add `--fresh` to recheck the code. |
 
-**2. Check the code.** One rule fails, with the smallest failing input Kavach found:
-
-```bash
-kavach check examples/ship
-```
-
-```
-  failed       never negative
-               result >= 0
-               input     wanted = 0, in_stock = 0, reserved = 1
-               expected  result >= 0
-               actual    result = -1, at line 14
-```
-
-When more is reserved than is in stock, the code ships -1 items.
-
-**3. Fix the code.** Add this below the `let free` line, or ask an assistant to run
-`kavach check examples/ship --json` and fix what it reports:
-
-```
-  if free < 0 {
-    return 0
-  }
-```
-
-Check again. Every rule is now `proved`.
-
-**4. Try to cheat.** Change `result >= 0` to `result >= -5` and check again. Kavach shows the change
-and refuses to pass until a person approves it.
-
-**5. Run it.** `run` compiles the function to WebAssembly and runs it, but
-it does not check the rules. It only refuses inputs that `requires` rules out.
-
-```bash
-kavach run examples/ship ship 5 3 1
-```
-
-This wants 5 items, has 3, and keeps 1 back, so it prints `2`.
-
-## What the results mean
+`check` exits with 0 when the approved project passes, 1 when it cannot pass, or 2 when there is a command or source error. Read each result at the level shown.
 
 | Result | Meaning |
-|---|---|
-| **proved** | Z3 showed that the rule holds for every input that `requires` allows. |
-| **tested** | No proof was found. The number shown is how many generated inputs passed. |
-| **failed** | This input really breaks the rule. Kavach ran it to be sure. |
-| **not checked** | Kavach could not tell, and says why. |
+| --- | --- |
+| **Proved** | Z3 established the supported rule for all allowed inputs. |
+| **Tested** | The rule passed the reported number of generated, distinct inputs. |
+| **Failed** | Kavach replayed a counterexample and reports the smallest failing input it found. |
+| **Not checked** | Kavach could not establish or adequately test the rule and gives the reason. |
 
-Every function also has a built-in rule: it never stops with an error, such as a number too big for
-`Int` or a division by zero.
+The WebAssembly comparison is tested. A successful run means the code satisfied its approved contracts at the levels reported. Read the [language guide](docs/LANGUAGE.md), [guarantees and limits](docs/GUARANTEES.md), and [evaluation](evaluation/RESULTS.md).
 
-The last line for each function is about the **compiled program**. Kavach runs the same allowed inputs
-through the interpreter and the compiled program, and fails if they ever differ. This is always
-*tested*, never proved, even when the function itself is marked proved.
+## Assistant setup
 
-`check` passes only if every function is proved or tested, its compiled program matches, **and** its
-contract is approved.
+Start the project-scoped stdio server with `kavach mcp /absolute/path/to/project`. For example, add this server to a client's MCP configuration:
 
-## What Kavach does not guarantee
-
-- **That your rules are right.** Code can satisfy a rule that says too little. Kavach does not look
-  for weak rules yet.
-- **That Kavach is right.** A result relies on Z3, on Kavach's translation to Z3, on its interpreter
-  and on the signing library.
-- **That the compiled program is always right.** It also relies on Kavach's compiler and on `wasmi`,
-  which runs it. They are compared on up to 10,000 inputs per function, not on all of them.
-- **Protection from a hostile program running as you.** It could record your passphrase, or replace
-  both key files in `~/.config/kavach`. Kavach shows a short code for your approval key, so check
-  that it stays the same.
-- **Protection from old approvals.** Restoring an older `kavach.lock` brings back the contracts you
-  approved then. Look at the approval dates.
-
-## Test Kavach itself
-
-This also needs Python 3, which drives the passphrase prompt.
-
-```bash
-./test.sh
+```json
+{
+  "mcpServers": {
+    "kavach": {
+      "command": "kavach",
+      "args": ["mcp", "/absolute/path/to/project"]
+    }
+  }
+}
 ```
 
-The tests include 400 random programs that must behave the same when run and when translated for
-Z3, 100,000 runs of random programs that must match once compiled, deliberately wrong compiled
-programs that `check` must catch, attempts to forge an approval, and a missing or faulty Z3.
+The tools provide the language guide and structured checks. The assistant writes code through its editor and checks again. Approval is a terminal command that requires the person's passphrase. After five failed versions, checking that function stops until a person unlocks the key and allows more attempts.
+
+## Development
+
+Run `./test.sh` with Rust, Z3, Python 3 and a usable pseudoterminal. The [study notes](docs/STUDY.md) summarize influences and the [plan](docs/PLAN.md) records the design decisions.

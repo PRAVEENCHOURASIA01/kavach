@@ -1,0 +1,12 @@
+{
+  "adult": "return age >= 18",
+  "clamp": "if n < lower { return lower }\nif n > upper { return upper }\nreturn n",
+  "signed-remainder": "return x % 7",
+  "tax": "return round(price * rate / 100, 2, half_up)",
+  "even-rounding": "return round(x, 1, half_even)",
+  "first-item": "return items[0]",
+  "first-scalar": "return text[0]",
+  "record-range": "return bounds.lower <= n <= bounds.upper",
+  "loop-count": "return n",
+  "constant-list": "var items: List(Int) = []\nfor i in 0..n\n  invariant len(items) == i\n  invariant all(p in items: p == 2)\n{\n  push(items, 2)\n}\nreturn items"
+}

@@ -1,0 +1,919 @@
+{
+  "corpus": {
+    "machine": "macOS-27.3-arm64-arm-64bit-Mach-O",
+    "z3": "Z3 version 5.5.0 - 64 bit",
+    "rows": [
+      {
+        "case": "adult",
+        "version": "correct",
+        "result": "proved",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "true"
+        },
+        "seconds": 0.5101906669442542
+      },
+      {
+        "case": "adult",
+        "version": "mutant",
+        "result": "failed",
+        "diagnostic": {
+          "actual": "result = false",
+          "expected": "result == true",
+          "formula": "result == (age >= 18)",
+          "in_function": "solve",
+          "input": {
+            "age": "18"
+          },
+          "line": 5,
+          "result": "failed",
+          "rule": "result == (age >= 18)"
+        },
+        "oracle": {
+          "matches": false,
+          "actual": "false"
+        },
+        "seconds": 0.03104991599684581
+      },
+      {
+        "case": "saturating-add",
+        "version": "correct",
+        "result": "proved",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "9223372036854775807"
+        },
+        "seconds": 0.020035041961818933
+      },
+      {
+        "case": "saturating-add",
+        "version": "mutant",
+        "result": "failed",
+        "diagnostic": {
+          "actual": "it stops: `a + b` is 9223372036854775808, which is too big for Int",
+          "expected": "the function returns a value",
+          "in_function": "solve",
+          "input": {
+            "a": "9223372036854775807",
+            "b": "1"
+          },
+          "line": 6,
+          "result": "failed",
+          "rule": "never stops with an error"
+        },
+        "oracle": {
+          "matches": false,
+          "actual": "`solve` stopped at solve.kav:6: a number is too big or too small to store"
+        },
+        "seconds": 0.03227937495103106
+      },
+      {
+        "case": "clamp",
+        "version": "correct",
+        "result": "proved",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "2"
+        },
+        "seconds": 0.019507542019709945
+      },
+      {
+        "case": "clamp",
+        "version": "mutant",
+        "result": "failed",
+        "diagnostic": {
+          "actual": "result = -1",
+          "expected": "result == 0",
+          "formula": "n > upper implies result == upper",
+          "in_function": "solve",
+          "input": {
+            "lower": "-1",
+            "n": "1",
+            "upper": "0"
+          },
+          "line": 8,
+          "result": "failed",
+          "rule": "n > upper implies result == upper"
+        },
+        "oracle": {
+          "matches": false,
+          "actual": "0"
+        },
+        "seconds": 0.03003274998627603
+      },
+      {
+        "case": "buffer-position",
+        "version": "correct",
+        "result": "proved",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "false"
+        },
+        "seconds": 0.018545959028415382
+      },
+      {
+        "case": "buffer-position",
+        "version": "mutant",
+        "result": "failed",
+        "diagnostic": {
+          "actual": "result = true",
+          "expected": "result == false",
+          "formula": "result == (0 <= position < length)",
+          "in_function": "solve",
+          "input": {
+            "length": "0",
+            "position": "0"
+          },
+          "line": 5,
+          "result": "failed",
+          "rule": "result == (0 <= position < length)"
+        },
+        "oracle": {
+          "matches": false,
+          "actual": "true"
+        },
+        "seconds": 0.02587362501071766
+      },
+      {
+        "case": "signed-remainder",
+        "version": "correct",
+        "result": "proved",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "-1"
+        },
+        "seconds": 0.01893354201456532
+      },
+      {
+        "case": "signed-remainder",
+        "version": "mutant",
+        "result": "failed",
+        "diagnostic": {
+          "actual": "result = 6",
+          "expected": "result == -1",
+          "formula": "result == x - x / 7 * 7",
+          "in_function": "solve",
+          "input": {
+            "x": "-1"
+          },
+          "line": 5,
+          "result": "failed",
+          "rule": "result == x - x / 7 * 7"
+        },
+        "oracle": {
+          "matches": false,
+          "actual": "6"
+        },
+        "seconds": 0.026068750012200326
+      },
+      {
+        "case": "tax",
+        "version": "correct",
+        "result": "proved",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "0.01"
+        },
+        "seconds": 0.020235083007719368
+      },
+      {
+        "case": "tax",
+        "version": "mutant",
+        "result": "failed",
+        "diagnostic": {
+          "actual": "result = 0.00",
+          "expected": "result == 0.01",
+          "formula": "result == round(price * rate / 100, 2, half_up)",
+          "in_function": "solve",
+          "input": {
+            "price": "0.10",
+            "rate": "5"
+          },
+          "line": 6,
+          "result": "failed",
+          "rule": "result == round(price * rate / 100, 2, half_up)"
+        },
+        "oracle": {
+          "matches": false,
+          "actual": "0.00"
+        },
+        "seconds": 0.09697716601658612
+      },
+      {
+        "case": "even-rounding",
+        "version": "correct",
+        "result": "proved",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "1.2"
+        },
+        "seconds": 0.018892584019340575
+      },
+      {
+        "case": "even-rounding",
+        "version": "mutant",
+        "result": "failed",
+        "diagnostic": {
+          "actual": "result = 0.1",
+          "expected": "result == 0.0",
+          "formula": "result == round(x, 1, half_even)",
+          "in_function": "solve",
+          "input": {
+            "x": "0.05"
+          },
+          "line": 4,
+          "result": "failed",
+          "rule": "result == round(x, 1, half_even)"
+        },
+        "oracle": {
+          "matches": false,
+          "actual": "1.3"
+        },
+        "seconds": 0.024986625008750707
+      },
+      {
+        "case": "discount",
+        "version": "correct",
+        "result": "proved",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "0.90"
+        },
+        "seconds": 0.020384374947752804
+      },
+      {
+        "case": "discount",
+        "version": "mutant",
+        "result": "failed",
+        "diagnostic": {
+          "actual": "result = 0.23",
+          "expected": "result == 0.24",
+          "formula": "result == price - round(price * points / 10000, 2, half_even)",
+          "in_function": "solve",
+          "input": {
+            "points": "21",
+            "price": "0.24"
+          },
+          "line": 6,
+          "result": "failed",
+          "rule": "result == price - round(price * points / 10000, 2, half_even)"
+        },
+        "oracle": {
+          "matches": false,
+          "actual": "0.00"
+        },
+        "seconds": 0.0628711250028573
+      },
+      {
+        "case": "absolute",
+        "version": "correct",
+        "result": "proved",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "9223372036854775807"
+        },
+        "seconds": 0.018855790956877172
+      },
+      {
+        "case": "absolute",
+        "version": "mutant",
+        "result": "failed",
+        "diagnostic": {
+          "actual": "it stops: `-x` is 9223372036854775808, which is too big for Int",
+          "expected": "the function returns a value",
+          "in_function": "solve",
+          "input": {
+            "x": "-9223372036854775808"
+          },
+          "line": 6,
+          "result": "failed",
+          "rule": "never stops with an error"
+        },
+        "oracle": {
+          "matches": false,
+          "actual": "`solve` stopped at solve.kav:6: a number is too big or too small to store"
+        },
+        "seconds": 0.02488195797195658
+      },
+      {
+        "case": "score",
+        "version": "correct",
+        "result": "proved",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "6"
+        },
+        "seconds": 0.02545879199169576
+      },
+      {
+        "case": "score",
+        "version": "mutant",
+        "result": "proved",
+        "diagnostic": null,
+        "oracle": {
+          "matches": false,
+          "actual": "9"
+        },
+        "seconds": 0.02523299999302253
+      },
+      {
+        "case": "first-item",
+        "version": "correct",
+        "result": "proved",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "8"
+        },
+        "seconds": 0.019351124996319413
+      },
+      {
+        "case": "first-item",
+        "version": "mutant",
+        "result": "failed",
+        "diagnostic": {
+          "actual": "it stops: index 1 is out of range for a value of length 1",
+          "expected": "the function returns a value",
+          "in_function": "solve",
+          "input": {
+            "items": "[0]"
+          },
+          "line": 5,
+          "result": "failed",
+          "rule": "never stops with an error"
+        },
+        "oracle": {
+          "matches": false,
+          "actual": "`solve` stopped at solve.kav:5: an index is out of range"
+        },
+        "seconds": 0.037737042002845556
+      },
+      {
+        "case": "append",
+        "version": "correct",
+        "result": "proved",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "[1, 2, 3]"
+        },
+        "seconds": 0.019295374979265034
+      },
+      {
+        "case": "append",
+        "version": "mutant",
+        "result": "failed",
+        "diagnostic": {
+          "actual": "result = [1]",
+          "expected": "result[len(items)] == 0",
+          "formula": "result[len(items)] == x",
+          "in_function": "solve",
+          "input": {
+            "items": "[]",
+            "x": "0"
+          },
+          "line": 8,
+          "result": "failed",
+          "rule": "result[len(items)] == x"
+        },
+        "oracle": {
+          "matches": false,
+          "actual": "[1, 2, 4]"
+        },
+        "seconds": 0.04438141704304144
+      },
+      {
+        "case": "first-scalar",
+        "version": "correct",
+        "result": "tested",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "\"é\""
+        },
+        "seconds": 0.024701584014110267
+      },
+      {
+        "case": "first-scalar",
+        "version": "mutant",
+        "result": "failed",
+        "diagnostic": {
+          "actual": "it stops: index 1 is out of range for a value of length 1",
+          "expected": "the function returns a value",
+          "in_function": "solve",
+          "input": {
+            "text": "\"a\""
+          },
+          "line": 5,
+          "result": "failed",
+          "rule": "never stops with an error"
+        },
+        "oracle": {
+          "matches": false,
+          "actual": "`solve` stopped at solve.kav:5: an index is out of range"
+        },
+        "seconds": 0.024650833976920694
+      },
+      {
+        "case": "text-length",
+        "version": "correct",
+        "result": "tested",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "2"
+        },
+        "seconds": 0.02072029100963846
+      },
+      {
+        "case": "text-length",
+        "version": "mutant",
+        "result": "failed",
+        "diagnostic": {
+          "actual": "result = 1",
+          "expected": "result == 0",
+          "formula": "result == len(text)",
+          "in_function": "solve",
+          "input": {
+            "text": "\"\""
+          },
+          "line": 4,
+          "result": "failed",
+          "rule": "result == len(text)"
+        },
+        "oracle": {
+          "matches": false,
+          "actual": "3"
+        },
+        "seconds": 0.02205816697096452
+      },
+      {
+        "case": "record-range",
+        "version": "correct",
+        "result": "proved",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "true"
+        },
+        "seconds": 0.01973800000268966
+      },
+      {
+        "case": "record-range",
+        "version": "mutant",
+        "result": "failed",
+        "diagnostic": {
+          "actual": "result = false",
+          "expected": "result == true",
+          "formula": "result == (bounds.lower <= n <= bounds.upper)",
+          "in_function": "solve",
+          "input": {
+            "bounds": "Bounds { lower: 0, upper: 0 }",
+            "n": "0"
+          },
+          "line": 5,
+          "result": "failed",
+          "rule": "result == (bounds.lower <= n <= bounds.upper)"
+        },
+        "oracle": {
+          "matches": false,
+          "actual": "false"
+        },
+        "seconds": 0.03045537497382611
+      },
+      {
+        "case": "plan-price",
+        "version": "correct",
+        "result": "proved",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "0"
+        },
+        "seconds": 0.02001795801334083
+      },
+      {
+        "case": "plan-price",
+        "version": "mutant",
+        "result": "failed",
+        "diagnostic": {
+          "actual": "result = 9",
+          "expected": "result == 0",
+          "formula": "plan == Plan.Team(0) implies result == 0",
+          "in_function": "solve",
+          "input": {
+            "plan": "Plan.Team(0)"
+          },
+          "line": 11,
+          "result": "failed",
+          "rule": "plan == Plan.Team(0) implies result == 0"
+        },
+        "oracle": {
+          "matches": false,
+          "actual": "9"
+        },
+        "seconds": 0.046728999994229525
+      },
+      {
+        "case": "loop-count",
+        "version": "correct",
+        "result": "tested",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "1"
+        },
+        "seconds": 0.028643665951676667
+      },
+      {
+        "case": "loop-count",
+        "version": "mutant",
+        "result": "failed",
+        "diagnostic": {
+          "actual": "result = 0",
+          "expected": "result == 1",
+          "formula": "result == n",
+          "in_function": "solve",
+          "input": {
+            "n": "1"
+          },
+          "line": 9,
+          "result": "failed",
+          "rule": "result == n"
+        },
+        "oracle": {
+          "matches": false,
+          "actual": "0"
+        },
+        "seconds": 0.027658042032271624
+      },
+      {
+        "case": "constant-list",
+        "version": "correct",
+        "result": "tested",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "[2, 2]"
+        },
+        "seconds": 0.03298287501093
+      },
+      {
+        "case": "constant-list",
+        "version": "mutant",
+        "result": "failed",
+        "diagnostic": {
+          "actual": "result = [3]",
+          "expected": "all(p in result: p == 2)",
+          "formula": "all(p in result: p == 2)",
+          "in_function": "solve",
+          "input": {
+            "n": "1"
+          },
+          "line": 8,
+          "result": "failed",
+          "rule": "all(p in result: p == 2)"
+        },
+        "oracle": {
+          "matches": false,
+          "actual": "[3, 3]"
+        },
+        "seconds": 0.031344166956841946
+      },
+      {
+        "case": "modular-call",
+        "version": "correct",
+        "result": "proved",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "12"
+        },
+        "seconds": 0.03804579097777605
+      },
+      {
+        "case": "modular-call",
+        "version": "mutant",
+        "result": "failed",
+        "diagnostic": {
+          "actual": "result = -1",
+          "expected": "result == 0",
+          "formula": "result == 4 * x",
+          "in_function": "solve",
+          "input": {
+            "x": "0"
+          },
+          "line": 10,
+          "result": "failed",
+          "rule": "result == 4 * x"
+        },
+        "oracle": {
+          "matches": false,
+          "actual": "11"
+        },
+        "seconds": 0.03661066701170057
+      },
+      {
+        "case": "rare-text",
+        "version": "correct",
+        "result": "tested",
+        "diagnostic": null,
+        "oracle": {
+          "matches": true,
+          "actual": "true"
+        },
+        "seconds": 0.020966999989468604
+      },
+      {
+        "case": "rare-text",
+        "version": "mutant",
+        "result": "tested",
+        "diagnostic": null,
+        "oracle": {
+          "matches": false,
+          "actual": "false"
+        },
+        "seconds": 0.029609333025291562
+      }
+    ]
+  },
+  "scale": {
+    "lines": 10000,
+    "changed_line": 9905,
+    "full": {
+      "seconds": 2.563487167004496,
+      "outcomes": {
+        "proved": 1000
+      },
+      "reused": 0,
+      "compiled_comparisons": 201000
+    },
+    "one_function_change": {
+      "seconds": 0.06484325003111735,
+      "outcomes": {
+        "proved": 1000
+      },
+      "reused": 990,
+      "compiled_comparisons": 201000
+    }
+  },
+  "demo_using_installed_binary": {
+    "seconds": 1.6119399159797467,
+    "failure": {
+      "actual": "result = [0.01, 0.01]",
+      "expected": "sum(payment in result: payment) == 0.01",
+      "formula": "sum(payment in result: payment) == total",
+      "in_function": "split_payment",
+      "input": {
+        "parts": "2",
+        "total": "0.01"
+      },
+      "line": 15,
+      "result": "failed",
+      "rule": "payments add up to the invoice total"
+    },
+    "verified_repair": {
+      "approval": {
+        "status": "approved"
+      },
+      "attempts_allowed": 5,
+      "compiled_program": {
+        "inputs_with_the_same_answer": 10000,
+        "result": "tested"
+      },
+      "failed_attempts": 0,
+      "file": "split.kav",
+      "function": "split_payment",
+      "line": 1,
+      "next": "Nothing to do.",
+      "result": "tested",
+      "reused_result": false,
+      "rules": [
+        {
+          "inputs_passed": 10000,
+          "result": "tested",
+          "rule": "never stops with an error",
+          "why_not_proved": "this contract uses a collection rule without an SMT translation"
+        },
+        {
+          "formula": "len(result) == parts",
+          "inputs_passed": 10000,
+          "result": "tested",
+          "rule": "one payment per part",
+          "why_not_proved": "this contract uses a collection rule without an SMT translation"
+        },
+        {
+          "formula": "sum(payment in result: payment) == total",
+          "inputs_passed": 10000,
+          "result": "tested",
+          "rule": "payments add up to the invoice total",
+          "why_not_proved": "this contract uses a collection rule without an SMT translation"
+        },
+        {
+          "formula": "all(payment in result: payment == round(total / parts, 2, down) or payment == round(total / parts, 2, down) + 0.01)",
+          "inputs_passed": 10000,
+          "result": "tested",
+          "rule": "each payment is the base or one cent higher",
+          "why_not_proved": "this contract uses a collection rule without an SMT translation"
+        },
+        {
+          "formula": "len(payments) == i",
+          "inputs_passed": 10000,
+          "result": "tested",
+          "rule": "invariant at line 12: len(payments) == i",
+          "why_not_proved": "loop invariants are checked on generated executions"
+        }
+      ]
+    },
+    "compiled_output": "[0.01, 0.00]",
+    "contract_change": {
+      "approved_contract": "fn split_payment(total: Decimal(2), parts: Int) -> List(Decimal(2))\n  requires 0 <= total <= 1000000.00\n  requires 1 <= parts <= 120\n  ensures \"one payment per part\": len(result) == parts\n  ensures \"payments add up to the invoice total\": sum(payment in result: payment) == total\n  ensures \"each payment is the base or one cent higher\": all(payment in result: payment == round(total / parts, 2, down) or payment == round(total / parts, 2, down) + 0.01)",
+      "current_contract": "fn split_payment(total: Decimal(2), parts: Int) -> List(Decimal(2))\n  requires 0 <= total <= 1000000.00\n  requires 1 <= parts <= 120\n  ensures \"one payment per part\": len(result) == parts\n  ensures \"payments add up to the invoice total\": sum(payment in result: payment) >= 0\n  ensures \"each payment is the base or one cent higher\": all(payment in result: payment == round(total / parts, 2, down) or payment == round(total / parts, 2, down) + 0.01)",
+      "status": "changed without approval"
+    }
+  },
+  "ai_generation": [
+    {
+      "case": "adult",
+      "passed": true,
+      "result": "proved",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.023715457995422184
+    },
+    {
+      "case": "clamp",
+      "passed": true,
+      "result": "proved",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.021133166970685124
+    },
+    {
+      "case": "signed-remainder",
+      "passed": true,
+      "result": "proved",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.01900733297225088
+    },
+    {
+      "case": "tax",
+      "passed": true,
+      "result": "proved",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.0204897079966031
+    },
+    {
+      "case": "even-rounding",
+      "passed": true,
+      "result": "proved",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.01894641702529043
+    },
+    {
+      "case": "first-item",
+      "passed": true,
+      "result": "proved",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.018899540998972952
+    },
+    {
+      "case": "first-scalar",
+      "passed": true,
+      "result": "tested",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.023625792004168034
+    },
+    {
+      "case": "record-range",
+      "passed": true,
+      "result": "proved",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.01956529199378565
+    },
+    {
+      "case": "loop-count",
+      "passed": true,
+      "result": "proved",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.025846125034149736
+    },
+    {
+      "case": "constant-list",
+      "passed": true,
+      "result": "tested",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.09974929201416671
+    }
+  ],
+  "ai_repair": [
+    {
+      "case": "adult",
+      "passed": true,
+      "result": "proved",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.021082457969896495
+    },
+    {
+      "case": "clamp",
+      "passed": true,
+      "result": "proved",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.021000542037654668
+    },
+    {
+      "case": "signed-remainder",
+      "passed": true,
+      "result": "proved",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.01898187497863546
+    },
+    {
+      "case": "tax",
+      "passed": true,
+      "result": "proved",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.020684790972154588
+    },
+    {
+      "case": "even-rounding",
+      "passed": true,
+      "result": "proved",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.02016225003171712
+    },
+    {
+      "case": "first-item",
+      "passed": true,
+      "result": "proved",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.020102083042729646
+    },
+    {
+      "case": "first-scalar",
+      "passed": true,
+      "result": "tested",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.02367600001161918
+    },
+    {
+      "case": "record-range",
+      "passed": true,
+      "result": "proved",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.020524208957795054
+    },
+    {
+      "case": "loop-count",
+      "passed": true,
+      "result": "tested",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.028646583028603345
+    },
+    {
+      "case": "constant-list",
+      "passed": true,
+      "result": "tested",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.04025324998656288
+    },
+    {
+      "case": "invoice",
+      "passed": true,
+      "result": "tested",
+      "diagnostic": null,
+      "oracle_matches": true,
+      "seconds": 0.6012917500338517
+    }
+  ],
+  "model": "gpt-6.3-astra",
+  "clean_install_seconds": 16.78
+}

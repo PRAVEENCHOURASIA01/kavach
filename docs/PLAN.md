@@ -1,7 +1,7 @@
 # Kavach plan
 
 Status: approved on 2026-12-31, with stop-on-overflow and a passphrase for `approve`.
-Steps 1 to 8 of [the order of work](#7-order-of-work) are built. The [README](../README.md) says what works today.
+The rebuild is complete. See the [README](../README.md) for current commands and the [evaluation](../evaluation/RESULTS.md) for measured results.
 
 ## 1. The language in three programs
 
@@ -103,7 +103,7 @@ value overflows. The person has to decide whether to add a `requires`.
 | Values | Everything is copied. Changing one variable never changes another. Functions have no side effects. |
 | Contracts | Arithmetic is unlimited there, so a contract cannot overflow. |
 | `implies` | `A implies B`: whenever A is true, B must be true. |
-| Loops | `for` always ends. `while` needs `decreases <number>` to be provable. |
+| Loops | `for` uses an exclusive end. Both `for` and `while` are tested with a shared iteration limit. |
 | Names | No name may hide another. Variables are `let` (fixed) or `var` (can change). |
 
 Every function also has one built-in rule: **it never stops with an error** when its `requires` holds.
@@ -182,7 +182,7 @@ Each step ends with passing tests and a working tool.
 6. **Done.** Structs, enums, exhaustive `match`, and text. Text uses Unicode scalar indices and is tested only.
 7. **Done.** Weak contracts and `review`.
 8. **Done.** Project-scoped MCP server with the language guide and checker.
-9. Evaluation, 10,000-line test, docs, clean-machine install test.
+9. **Done.** Evaluation, 10,000-line test, docs, and isolated clean-cache installation.
 
 ## 8. Decisions made
 
