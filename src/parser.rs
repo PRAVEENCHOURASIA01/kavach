@@ -262,6 +262,7 @@ impl Parser<'_> {
                 Ok(Stmt::Return { value: self.expr()?, pos })
             }
             Tok::Word("if") => self.if_stmt(),
+            Tok::Word("for" | "while") => self.loop_stmt(),
             Tok::Name(name) => {
                 self.next();
                 if *self.peek() == Tok::Sym("(") {
@@ -291,6 +292,27 @@ impl Parser<'_> {
         };
         self.depth -= 1;
         Ok(Stmt::If { cond, then, otherwise, pos })
+    }
+
+    fn loop_stmt(&mut self) -> Parsed<Stmt> {
+        let pos = self.pos();
+        let range = if self.accept(Tok::Word("for")) {
+            let name = self.name("a loop counter")?;
+            self.expect(Tok::Word("in"), "write a range like `for i in 0..n`")?;
+            let start = self.expr()?;
+            self.expect(Tok::Sym(".."), "separate the bounds with `..`, like `0..n`")?;
+            LoopRange::For { name, start, end: self.expr()? }
+        } else {
+            self.next();
+            LoopRange::While(self.expr()?)
+        };
+        self.skip_newlines();
+        let mut invariants = Vec::new();
+        while *self.peek() == Tok::Word("invariant") {
+            invariants.push(self.rule()?);
+            self.skip_newlines();
+        }
+        Ok(Stmt::Loop { range, invariants, body: self.block()?, pos })
     }
 
     // Expressions, weakest first: implies, or, and, not, comparison, + -, * / %, minus sign.

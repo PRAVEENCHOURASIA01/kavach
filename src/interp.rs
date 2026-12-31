@@ -4,6 +4,8 @@
 use crate::ast::*;
 use num_bigint::BigInt;
 use num_traits::{Signed, ToPrimitive, Zero};
+use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -49,6 +51,7 @@ pub enum StopKind {
     DivideByZero,
     /// A call with inputs that the called function's `requires` rules out.
     NotAllowed,
+    LoopLimit,
 }
 
 impl fmt::Display for StopKind {
@@ -57,6 +60,7 @@ impl fmt::Display for StopKind {
             StopKind::Overflow => "a number is too big or too small to store",
             StopKind::DivideByZero => "something is divided by zero",
             StopKind::NotAllowed => "a function is called with inputs that its `requires` rules out",
+            StopKind::LoopLimit => "execution reached the loop iteration limit",
         })
     }
 }
@@ -79,7 +83,21 @@ pub struct Returned {
 
 /// Run a function. The caller must have type-checked it and supplied a body.
 pub fn run(project: &Project, f: &Function, args: &[Value]) -> Result<Returned, Stop> {
-    let mut env = Env { project: Some(project), ..Env::new(f, args, None, false) };
+    run_inner(project, f, args, &Cell::new(LOOP_LIMIT), None)
+}
+
+pub type Observations = BTreeMap<Pos, Result<bool, Stop>>;
+
+pub fn observe(project: &Project, f: &Function, args: &[Value]) -> (Result<Returned, Stop>, Observations) {
+    let mut observations = BTreeMap::new();
+    let ran = run_inner(project, f, args, &Cell::new(LOOP_LIMIT), Some(&mut observations));
+    (ran, observations)
+}
+
+fn run_inner(
+    project: &Project, f: &Function, args: &[Value], budget: &Cell<i32>, observations: Option<&mut Observations>,
+) -> Result<Returned, Stop> {
+    let mut env = Env { project: Some(project), budget: Some(budget), observations, ..Env::new(f, args, None, false) };
     let body = f.body.as_ref().expect("only functions with code are run");
     Ok(env.block(body)?.expect("the type checker makes every path return"))
 }
@@ -157,13 +175,15 @@ struct Env<'a> {
     result: Option<&'a Value>,
     /// Inside a rule, numbers have no size limit.
     unlimited: bool,
+    budget: Option<&'a Cell<i32>>,
+    observations: Option<&'a mut Observations>,
 }
 
 impl<'a> Env<'a> {
     fn new(f: &'a Function, args: &[Value], result: Option<&'a Value>, unlimited: bool) -> Self {
         assert_eq!(f.params.len(), args.len());
         let vars = f.params.iter().map(|p| p.name.as_str()).zip(args.iter().cloned()).collect();
-        Env { f, project: None, vars, result, unlimited }
+        Env { f, project: None, vars, result, unlimited, budget: None, observations: None }
     }
 
     fn block(&mut self, stmts: &'a [Stmt]) -> Result<Option<Returned>, Stop> {
@@ -191,11 +211,72 @@ impl<'a> Env<'a> {
                         return Ok(returned);
                     }
                 }
+                Stmt::Loop { range, invariants, body, pos } => {
+                    if let Some(returned) = self.run_loop(range, invariants, body, *pos)? {
+                        return Ok(Some(returned));
+                    }
+                }
                 Stmt::Return { value, pos } => return Ok(Some(Returned { value: self.eval(value)?, pos: *pos })),
             }
         }
         self.vars.truncate(outer);
         Ok(None)
+    }
+
+    fn run_loop(
+        &mut self, range: &'a LoopRange, invariants: &'a [Rule], body: &'a [Stmt], pos: Pos,
+    ) -> Result<Option<Returned>, Stop> {
+        let outer = self.vars.len();
+        let end = match range {
+            LoopRange::For { name, start, end } => {
+                let start = self.eval(start)?;
+                let end = self.units(end)?;
+                self.vars.push((name, start));
+                Some(end)
+            }
+            LoopRange::While(_) => None,
+        };
+        loop {
+            self.observe_invariants(invariants);
+            let enters = match range {
+                LoopRange::For { .. } => self.vars[outer].1.units() < end.as_ref(),
+                LoopRange::While(cond) => self.truth(cond)?,
+            };
+            if !enters {
+                self.vars.truncate(outer);
+                return Ok(None);
+            }
+            let budget = self.budget.expect("code has an execution budget");
+            if budget.get() == 0 {
+                return Err(Stop { kind: StopKind::LoopLimit, function: self.f.name.clone(), pos,
+                    reason: format!("execution reached the limit of {LOOP_LIMIT} loop iterations") });
+            }
+            budget.set(budget.get() - 1);
+            if let Some(returned) = self.block(body)? {
+                return Ok(Some(returned));
+            }
+            if end.is_some() {
+                // The counter was strictly below an Int bound, so advancing it fits.
+                let next = self.vars[outer].1.units().expect("an Int counter") + 1;
+                self.vars[outer].1 = Value::Int(next);
+            }
+        }
+    }
+
+    fn observe_invariants(&mut self, invariants: &[Rule]) {
+        if self.observations.is_none() {
+            return;
+        }
+        for rule in invariants {
+            let pos = rule.expr.pos;
+            if self.observations.as_ref().and_then(|seen| seen.get(&pos)).is_some_and(|r| !matches!(r, Ok(true))) {
+                continue;
+            }
+            self.unlimited = true;
+            let holds = self.truth(&rule.expr);
+            self.unlimited = false;
+            self.observations.as_mut().expect("enabled").insert(pos, holds);
+        }
     }
 
     fn truth(&mut self, e: &Expr) -> Result<bool, Stop> {
@@ -258,7 +339,7 @@ impl<'a> Env<'a> {
                 return self.stop(StopKind::NotAllowed, e, format!("`{e}` is not allowed, because `{name}` requires {} and gets {}", r.expr, got.join(", ")));
             }
         }
-        Ok(run(project, f, &args)?.value)
+        Ok(run_inner(project, f, &args, self.budget.expect("code has an execution budget"), None)?.value)
     }
 
     fn eval(&mut self, e: &Expr) -> Result<Value, Stop> {

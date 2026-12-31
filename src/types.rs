@@ -107,6 +107,7 @@ struct Signature {
 enum Place {
     Requires,
     Ensures,
+    Invariant,
     Code,
 }
 
@@ -245,6 +246,27 @@ impl Checker<'_> {
                 let first = self.block(then);
                 let second = otherwise.as_mut().is_some_and(|b| self.block(b));
                 first && second
+            }
+            Stmt::Loop { range, invariants, body, pos } => {
+                let outer = self.vars.len();
+                match range {
+                    LoopRange::While(cond) => {
+                        self.expect(cond, &Type::Bool, "A `while` condition must be true or false");
+                    }
+                    LoopRange::For { name, start, end } => {
+                        self.expect(start, &Type::Int, "A range bound must be an Int");
+                        self.expect(end, &Type::Int, "A range bound must be an Int");
+                        self.declare(Var { name: name.clone(), ty: Type::Int, mutable: false, param: false }, *pos);
+                    }
+                }
+                self.place = Place::Invariant;
+                for rule in invariants {
+                    self.expect(&mut rule.expr, &Type::Bool, "An invariant must be true or false");
+                }
+                self.place = Place::Code;
+                self.block(body);
+                self.vars.truncate(outer);
+                false
             }
             Stmt::Return { value, .. } => {
                 let ty = self.returns.clone();

@@ -8,7 +8,7 @@ use num_traits::Signed;
 use std::collections::HashMap;
 use std::fmt;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Pos {
     pub line: u32,
     pub col: u32,
@@ -128,13 +128,42 @@ pub enum Stmt {
     Declare { name: String, mutable: bool, ty: Option<Type>, value: Expr, pos: Pos },
     Assign { name: String, value: Expr, pos: Pos },
     If { cond: Expr, then: Vec<Stmt>, otherwise: Option<Vec<Stmt>>, pos: Pos },
+    Loop { range: LoopRange, invariants: Vec<Rule>, body: Vec<Stmt>, pos: Pos },
     Return { value: Expr, pos: Pos },
 }
+
+#[derive(Clone, Debug)]
+pub enum LoopRange {
+    While(Expr),
+    For { name: String, start: Expr, end: Expr },
+}
+
+/// Iterations shared by all loops and calls in one execution.
+pub const LOOP_LIMIT: i32 = 10_000;
 
 impl Stmt {
     pub fn pos(&self) -> Pos {
         match self {
-            Stmt::Declare { pos, .. } | Stmt::Assign { pos, .. } | Stmt::If { pos, .. } | Stmt::Return { pos, .. } => *pos,
+            Stmt::Declare { pos, .. } | Stmt::Assign { pos, .. } | Stmt::If { pos, .. }
+            | Stmt::Loop { pos, .. } | Stmt::Return { pos, .. } => *pos,
+        }
+    }
+
+    fn visit_loops<'a>(stmts: &'a [Stmt], visit: &mut impl FnMut(&'a [Rule])) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::If { then, otherwise, .. } => {
+                    Self::visit_loops(then, visit);
+                    if let Some(otherwise) = otherwise {
+                        Self::visit_loops(otherwise, visit);
+                    }
+                }
+                Stmt::Loop { invariants, body, .. } => {
+                    visit(invariants);
+                    Self::visit_loops(body, visit);
+                }
+                _ => {}
+            }
         }
     }
 }
@@ -189,6 +218,22 @@ impl Project {
 }
 
 impl Function {
+    pub fn invariants(&self) -> Vec<&Rule> {
+        let mut rules = Vec::new();
+        if let Some(body) = &self.body {
+            Stmt::visit_loops(body, &mut |invariants| rules.extend(invariants));
+        }
+        rules
+    }
+
+    pub fn has_loops(&self) -> bool {
+        let mut found = false;
+        if let Some(body) = &self.body {
+            Stmt::visit_loops(body, &mut |_| found = true);
+        }
+        found
+    }
+
     /// The locked part: everything a person approves, and nothing else.
     pub fn contract(&self) -> String {
         let params: Vec<String> =

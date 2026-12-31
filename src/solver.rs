@@ -49,15 +49,21 @@ impl Answers {
 }
 
 pub fn ask(project: &Project, f: &Function) -> Answers {
-    let question = Translation::new(project, f);
+    let loops = f.has_loops();
+    let question = Translation::new(project, f, !loops);
     let mut z3 = Z3::start(&question.setup);
     let requires = and(&question.requires);
     let safe = and(&question.safe);
+    let unsupported = || Answer::Unknown("loop proofs are unavailable; generated executions check this rule".into());
     let answers = Answers {
         requires_clear: z3.ask(f, &[], &and(&question.requires_clear)),
         impossible: z3.ask(f, &[&requires], "false"),
-        safe: z3.ask(f, &[&requires], &safe),
-        ensures: question.ensures.iter().map(|rule| z3.ask(f, &[&requires, &safe], rule)).collect(),
+        safe: if loops { unsupported() } else { z3.ask(f, &[&requires], &safe) },
+        ensures: if loops {
+            f.ensures.iter().map(|_| unsupported()).collect()
+        } else {
+            question.ensures.iter().map(|rule| z3.ask(f, &[&requires, &safe], rule)).collect()
+        },
     };
     if let Ok(z3) = &mut z3.0 {
         z3.stop();
@@ -108,7 +114,7 @@ struct Context<'a> {
 }
 
 impl<'a> Translation<'a> {
-    fn new(project: &'a Project, f: &Function) -> Self {
+    fn new(project: &'a Project, f: &Function, include_body: bool) -> Self {
         let mut t = Translation {
             project,
             setup: String::new(),
@@ -143,7 +149,7 @@ impl<'a> Translation<'a> {
             t.requires.push(term);
             t.requires_clear.extend(clear);
         }
-        let Some(body) = &f.body else { return t };
+        let Some(body) = f.body.as_ref().filter(|_| include_body) else { return t };
         let after = t.block(body, State { vars: vars.clone(), reached: "true".into() });
         debug_assert!(after.is_none(), "the type checker makes every path return");
         let (_, mut result) = t.returns.pop().expect("at least one return");
@@ -188,6 +194,7 @@ impl<'a> Translation<'a> {
                     self.returns.push((state.reached, term));
                     return None;
                 }
+                Stmt::Loop { .. } => unreachable!("functions containing loops are tested"),
                 Stmt::If { cond, then, otherwise, .. } => {
                     let cond = self.code(cond, &state);
                     let cond = self.define(&Type::Bool, cond);

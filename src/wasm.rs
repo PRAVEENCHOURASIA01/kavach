@@ -4,7 +4,7 @@
 //! through small helper functions that check first. When something goes wrong,
 //! the program writes down what and where, and then stops.
 
-use crate::ast::{self, Arith, Cmp, Expr, ExprKind, Function, Pos, Project, Rounding, Stmt, Type};
+use crate::ast::{self, Arith, Cmp, Expr, ExprKind, Function, LOOP_LIMIT, LoopRange, Pos, Project, Rounding, Stmt, Type};
 use crate::interp::{StopKind, Value, scales};
 use num_traits::ToPrimitive;
 use std::collections::HashMap;
@@ -16,9 +16,12 @@ use wasm_encoder::{
 /// A name in Kavach cannot contain a dot, so these cannot clash with one.
 const STOP_KIND: &str = "kavach.stop_kind";
 const STOP_PLACE: &str = "kavach.stop_place";
+const LOOP_BUDGET: &str = "kavach.loop_budget";
+const LOOP_BUDGET_INDEX: u32 = 2;
 
 const OVERFLOW: i32 = 1;
 const DIVIDE_BY_ZERO: i32 = 2;
+const LOOP_EXHAUSTED: i32 = 3;
 
 /// The helper functions, in the order they appear in the compiled program.
 const STOP: u32 = 0;
@@ -78,7 +81,7 @@ pub fn compile(project: &Project) -> Binary {
     }
 
     let mut globals = GlobalSection::new();
-    for (i, name) in [STOP_KIND, STOP_PLACE].into_iter().enumerate() {
+    for (i, name) in [STOP_KIND, STOP_PLACE, LOOP_BUDGET].into_iter().enumerate() {
         globals.global(GlobalType { val_type: ValType::I32, mutable: true, shared: false }, &ConstExpr::i32_const(0));
         exports.export(name, ExportKind::Global, i as u32);
     }
@@ -294,12 +297,49 @@ impl Writer<'_> {
                     }
                     self.sink().end();
                 }
+                Stmt::Loop { range, body, pos, .. } => self.loop_code(range, body, *pos),
                 Stmt::Return { value, .. } => {
                     self.expr(value);
                     self.sink().return_();
                 }
             }
         }
+        self.vars.truncate(outer);
+    }
+
+    fn loop_code(&mut self, range: &LoopRange, body: &[Stmt], pos: Pos) {
+        let outer = self.vars.len();
+        let bounds = if let LoopRange::For { name, start, end } = range {
+            let counter = self.local(&Type::Int);
+            let limit = self.local(&Type::Int);
+            self.expr(start);
+            self.sink().local_set(counter);
+            self.expr(end);
+            self.sink().local_set(limit);
+            self.vars.push((name.clone(), Type::Int, counter));
+            Some((counter, limit))
+        } else {
+            None
+        };
+        self.sink().block(BlockType::Empty).loop_(BlockType::Empty);
+        match range {
+            LoopRange::While(cond) => self.expr(cond),
+            LoopRange::For { .. } => {
+                let (counter, limit) = bounds.expect("a for loop has bounds");
+                self.sink().local_get(counter).local_get(limit).i64_lt_s();
+            }
+        }
+        self.sink().i32_eqz().br_if(1);
+        let place = self.places.len() as i32;
+        self.places.push((self.f.name.clone(), pos));
+        self.sink().global_get(LOOP_BUDGET_INDEX).i32_eqz().if_(BlockType::Empty)
+            .i32_const(LOOP_EXHAUSTED).i32_const(place).call(STOP).end()
+            .global_get(LOOP_BUDGET_INDEX).i32_const(1).i32_sub().global_set(LOOP_BUDGET_INDEX);
+        self.block(body);
+        if let Some((counter, _)) = bounds {
+            self.sink().local_get(counter).i64_const(1).i64_add().local_set(counter);
+        }
+        self.sink().br(0).end().end();
         self.vars.truncate(outer);
     }
 
@@ -518,11 +558,13 @@ impl Loaded {
             })
             .collect::<Result<_, &str>>()?;
         self.set(STOP_KIND, 0)?;
+        self.set(LOOP_BUDGET, LOOP_LIMIT)?;
         let mut out = [wasmi::Val::I32(0)];
         if let Err(e) = func.call(&mut self.store, &args, &mut out) {
             let kind = match self.get(STOP_KIND)? {
                 OVERFLOW => StopKind::Overflow,
                 DIVIDE_BY_ZERO => StopKind::DivideByZero,
+                LOOP_EXHAUSTED => StopKind::LoopLimit,
                 _ => return Err(format!("the compiled program crashed: {e}")),
             };
             let place = self.get(STOP_PLACE)?;

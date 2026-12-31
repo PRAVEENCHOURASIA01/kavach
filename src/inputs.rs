@@ -210,6 +210,17 @@ fn interesting(f: &Function, places: u32) -> Vec<i64> {
                     block(then, out);
                     otherwise.iter().for_each(|b| block(b, out));
                 }
+                Stmt::Loop { range, invariants, body, .. } => {
+                    match range {
+                        LoopRange::While(cond) => expr(cond, out),
+                        LoopRange::For { start, end, .. } => {
+                            expr(start, out);
+                            expr(end, out);
+                        }
+                    }
+                    invariants.iter().for_each(|rule| expr(&rule.expr, out));
+                    block(body, out);
+                }
             }
         }
     }

@@ -18,18 +18,18 @@ pub enum Tok {
 
 const WORDS: &[&str] = &[
     "fn", "requires", "ensures", "let", "var", "if", "else", "return", "and", "or", "not",
-    "implies", "true", "false", "result", "round",
+    "implies", "true", "false", "result", "round", "for", "in", "while", "invariant",
 ];
 
 /// Part of the language plan, but not in this version yet.
 const LATER: &[&str] = &[
-    "struct", "enum", "match", "for", "while", "in", "invariant", "decreases", "all", "any", "sum",
+    "struct", "enum", "match", "decreases", "all", "any", "sum",
     "len", "push", "Text", "List",
 ];
 
 // Longest first, so `<=` is not read as `<` then `=`.
 const SYMBOLS: &[&str] = &[
-    "->", "==", "!=", "<=", ">=", "<", ">", "=", "+", "-", "*", "/", "%", "(", ")", "{", "}", ",",
+    "->", "..", "==", "!=", "<=", ">=", "<", ">", "=", "+", "-", "*", "/", "%", "(", ")", "{", "}", ",",
     ":",
 ];
 

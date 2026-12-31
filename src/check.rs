@@ -3,7 +3,7 @@
 use crate::ast::*;
 use crate::saved::{Keys, Saved};
 use crate::inputs::{Inputs, shrink, size};
-use crate::interp::{Returned, Stop, StopKind, Value, fill_in, holds, run};
+use crate::interp::{Returned, Stop, StopKind, Value, fill_in, holds, observe, run};
 use crate::solver::{self, Answer, Answers};
 use crate::wasm::{Ending, Program, compile};
 use serde::{Deserialize, Serialize};
@@ -104,12 +104,15 @@ impl Outcome {
 /// Give every rule the same "not checked" result.
 pub fn not_checked(f: &Function, why: &str) -> Results {
     let rules = rules(f).map(|(name, formula)| RuleResult { name, formula, outcome: Outcome::NotChecked { why: why.to_string() } });
-    Results { rules: rules.collect(), compiled: Compiled::NotCompared { why: why.to_string() }, passed: vec![0; f.ensures.len() + 1] }
+    let rules: Vec<_> = rules.collect();
+    let passed = vec![0; rules.len()];
+    Results { rules, compiled: Compiled::NotCompared { why: why.to_string() }, passed }
 }
 
 fn rules(f: &Function) -> impl Iterator<Item = (String, Option<String>)> + '_ {
     let built_in = std::iter::once((NEVER_STOPS.to_string(), None));
     built_in.chain(f.ensures.iter().map(|r| (r.name(), Some(r.expr.to_string()))))
+        .chain(f.invariants().into_iter().map(|r| (format!("invariant at line {}: {}", r.expr.pos.line, r.name()), Some(r.expr.to_string()))))
 }
 
 /// What one input showed about one rule.
@@ -199,14 +202,20 @@ fn rely_on_called_functions(project: &Project, results: &mut [Results]) {
 }
 
 /// Run one input, or return `None` if `requires` rules it out.
-fn try_input(project: &Project, f: &Function, input: &[Value]) -> Result<Option<Tried>, Stop> {
+fn try_input(project: &Project, f: &Function, input: &[Value], invariants: &[&Rule]) -> Result<Option<Tried>, Stop> {
     for r in &f.requires {
         if !holds(f, &r.expr, input, None)? {
             return Ok(None);
         }
     }
-    let ran = run(project, f, input);
-    let seen = match &ran {
+    let (ran, mut observations) = if invariants.is_empty() {
+        (run(project, f, input), Default::default())
+    } else {
+        observe(project, f, input)
+    };
+    let mut seen: Vec<_> = match &ran {
+        Err(stop) if stop.kind == StopKind::LoopLimit => std::iter::once(Some(Seen::Unclear(stop.clone())))
+            .chain(f.ensures.iter().map(|_| None)).collect(),
         Err(_) => std::iter::once(Some(Seen::Broken)).chain(f.ensures.iter().map(|_| None)).collect(),
         Ok(returned) => {
             let seen = f.ensures.iter().map(|r| {
@@ -219,6 +228,12 @@ fn try_input(project: &Project, f: &Function, input: &[Value]) -> Result<Option<
             std::iter::once(Some(Seen::Passed)).chain(seen).collect()
         }
     };
+    seen.extend(invariants.iter().map(|rule| match observations.remove(&rule.expr.pos) {
+        Some(Ok(true)) => Some(Seen::Passed),
+        Some(Ok(false)) => Some(Seen::Broken),
+        Some(Err(stop)) => Some(Seen::Unclear(stop)),
+        None => None,
+    }));
     Ok(Some(Tried { ran, seen }))
 }
 
@@ -239,7 +254,7 @@ fn same(ran: &Result<Returned, Stop>, mut compiled: impl FnMut() -> Ending) -> b
 /// Describe the simplest input on which the two disagree.
 fn difference(project: &Project, f: &Function, program: &mut Program, input: Vec<Value>) -> Compiled {
     let input = shrink(input, |candidate| {
-        matches!(try_input(project, f, candidate), Ok(Some(tried)) if !same(&tried.ran, || program.run(f, candidate)))
+        matches!(try_input(project, f, candidate, &[]), Ok(Some(tried)) if !same(&tried.ran, || program.run(f, candidate)))
     });
     let interpreter = match run(project, f, &input) {
         Ok(r) => Ending::Returned(r.value),
@@ -265,7 +280,10 @@ fn check_with(project: &Project, f: &Function, program: &mut Program, answers: O
         return not_checked(f, "no input can ever satisfy `requires`, so the rules say nothing");
     }
 
-    let proofs: Vec<Answer> = std::iter::once(answers.safe).chain(answers.ensures).collect();
+    let invariants = f.invariants();
+    let proofs: Vec<Answer> = std::iter::once(answers.safe).chain(answers.ensures)
+        .chain(invariants.iter().map(|_| Answer::Unknown("loop invariants are checked on generated executions".into())))
+        .collect();
     // Z3's answer about `requires` is also an allowed input, which helps when few are.
     let hints = proofs.iter().chain([&answers.requires_clear, &answers.impossible]);
     let hints = hints.filter_map(|a| if let Answer::Suspect(input) = a { Some(input.clone()) } else { None }).collect();
@@ -282,7 +300,7 @@ fn check_with(project: &Project, f: &Function, program: &mut Program, answers: O
         if misses > MAX_MISSES {
             break;
         }
-        let tried = match try_input(project, f, &input) {
+        let tried = match try_input(project, f, &input, &invariants) {
             Ok(None) => continue,
             Ok(Some(tried)) => tried,
             Err(stop) => return not_checked(f, &unclear_rule("requires", f, &input, &stop)),
@@ -292,6 +310,7 @@ fn check_with(project: &Project, f: &Function, program: &mut Program, answers: O
         if different.is_none() && program.problem().is_none() && !same(&tried.ran, || program.run(f, &input)) {
             different = Some(input.clone());
         }
+        let timed_out = matches!(&tried.ran, Err(stop) if stop.kind == StopKind::LoopLimit);
         for (k, seen) in tried.seen.into_iter().enumerate() {
             match seen {
                 Some(Seen::Passed) => passed[k] += 1,
@@ -301,12 +320,18 @@ fn check_with(project: &Project, f: &Function, program: &mut Program, answers: O
                     }
                 }
                 Some(Seen::Unclear(stop)) if unclear[k].is_none() => {
-                    unclear[k] = Some(unclear_rule("ensures", f, &input, &stop));
+                    let why = if timed_out && k == 0 {
+                        format!("{} for {}", stop.reason, describe(f, &input))
+                    } else {
+                        let word = if k > f.ensures.len() { "invariant" } else { "ensures" };
+                        unclear_rule(word, f, &input, &stop)
+                    };
+                    unclear[k] = Some(why);
                 }
                 _ => {}
             }
         }
-        if allowed >= wanted {
+        if timed_out || allowed >= wanted {
             break;
         }
     }
@@ -315,7 +340,7 @@ fn check_with(project: &Project, f: &Function, program: &mut Program, answers: O
     let mut outcomes: Vec<Outcome> = Vec::new();
     for (k, proof) in proofs.iter().enumerate() {
         outcomes.push(if let Some(input) = &broken[k] {
-            Outcome::Failed(failure(project, f, k, input.clone(), *proof == Answer::Holds))
+            Outcome::Failed(failure(project, f, k, input.clone(), *proof == Answer::Holds, &invariants))
         } else if let Some(why) = &unclear[k] {
             Outcome::NotChecked { why: why.clone() }
         } else if *proof == Answer::Holds {
@@ -335,7 +360,7 @@ fn check_with(project: &Project, f: &Function, program: &mut Program, answers: O
             }
         }
     }
-    depend_on_never_stopping(&mut outcomes, &passed);
+    depend_on_never_stopping(&mut outcomes[..=f.ensures.len()], &passed);
     let compiled = if let Some(why) = program.problem() {
         Compiled::NotCompared { why: why.to_string() }
     } else if let Some(input) = different {
@@ -396,12 +421,19 @@ fn unclear_rule(word: &str, f: &Function, input: &[Value], stop: &Stop) -> Strin
 }
 
 /// Shrink a failing input, then describe what went wrong.
-fn failure(project: &Project, f: &Function, rule: usize, input: Vec<Value>, kavach_bug: bool) -> Failure {
+fn failure(project: &Project, f: &Function, rule: usize, input: Vec<Value>, kavach_bug: bool, invariants: &[&Rule]) -> Failure {
     let still_fails = |candidate: &[Value]| {
-        matches!(try_input(project, f, candidate), Ok(Some(tried)) if matches!(tried.seen[rule], Some(Seen::Broken)))
+        matches!(try_input(project, f, candidate, invariants), Ok(Some(tried)) if matches!(tried.seen[rule], Some(Seen::Broken)))
     };
     let input = shrink(input, still_fails);
     let named = named(f, &input);
+    if let Some(invariant) = rule.checked_sub(f.ensures.len() + 1).and_then(|i| invariants.get(i)) {
+        return Failure {
+            input: named, returned: run(project, f, &input).ok().map(|returned| returned.value),
+            line: invariant.expr.pos.line, function: f.name.clone(),
+            expected: invariant.expr.to_string(), actual: "invariant is false at the loop header".into(), kavach_bug,
+        };
+    }
     match run(project, f, &input) {
         Err(Stop { pos, reason, function, .. }) => Failure {
             input: named,
