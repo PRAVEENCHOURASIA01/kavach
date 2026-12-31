@@ -2,6 +2,9 @@ use kavach::approval::{self, Approved, Keys, Lock, Status};
 use kavach::ast::Function;
 use kavach::project::{self, LoadError};
 use kavach::report::{Checked, Report, diff, problems_json};
+use kavach::ast::Type;
+use kavach::interp::{self, Value};
+use kavach::wasm::{Ending, Program};
 use kavach::{check, solver};
 use std::io::{BufRead, BufReader, IsTerminal, Write};
 use std::path::Path;
@@ -14,11 +17,16 @@ Kavach checks code against rules that a person approved.
   kavach check [folder]            check every function against its contract
   kavach check [folder] --json     the same, for an AI assistant to read
   kavach approve [folder]          read and lock contracts (needs your passphrase)
+  kavach run <folder> <function> [inputs]
+                                   run the compiled program, like
+                                   kavach run examples/ship ship 5 3 1
 
-A project is a folder of .kav files. Without a folder, Kavach uses this one.
+A project is a folder of .kav files. Without a folder, `check`
+and `approve` use this one.
 
 `check` exits with 0 if everything passed, 1 if anything did not, and 2 if the
-code could not be read.
+code could not be read. `run` exits with 1 if the function stopped with an
+error or `requires` does not allow the inputs.
 ";
 
 /// The three ways a command can end.
@@ -48,6 +56,10 @@ fn main() -> ExitCode {
 
 fn command() -> End {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Inputs can start with `-`, so `run` reads its own words.
+    if args.first().is_some_and(|a| a == "run") {
+        return run_function(&args[1..]).unwrap_or_else(End::Error);
+    }
     let (flags, words): (Vec<&str>, Vec<&str>) = args.iter().map(String::as_str).partition(|a| a.starts_with('-'));
     if flags.iter().any(|f| matches!(*f, "--help" | "-h")) || args.is_empty() {
         print!("{HELP}");
@@ -63,7 +75,7 @@ fn command() -> End {
         (Some("check"), []) => run_check(folder, false),
         (Some("check"), ["--json"]) => run_check(folder, true),
         (Some("approve"), []) => run_approve(folder).unwrap_or_else(End::Error),
-        (Some("run" | "review"), _) => End::Error("This command is planned, but it is not in this version yet.".into()),
+        (Some("review"), _) => End::Error("This command is planned, but it is not in this version yet.".into()),
         _ => End::Error(format!("Kavach does not understand `{}`.\n\n{HELP}", args.join(" "))),
     }
 }
@@ -99,16 +111,17 @@ fn run_check(folder: &Path, json: bool) -> End {
     let lock = approval::read_lock(folder, &keys);
     let contracts = lock.contracts();
     let missing = approval::missing(&contracts, &functions).into_iter().map(|(n, a)| (n.clone(), a.clone())).collect();
+    let mut program = Program::new(&functions);
     let functions = functions
         .into_iter()
         .map(|f| {
             let status = approval::status(&contracts, &f);
-            let rules = if matches!(status, Status::Changed { .. }) {
+            let results = if matches!(status, Status::Changed { .. }) {
                 check::not_checked(&f, "its contract was changed without approval")
             } else {
-                check::check(&f)
+                check::check(&f, &mut program)
             };
-            Checked { function: f, status, rules }
+            Checked { function: f, status, results }
         })
         .collect();
     let lock_problem = if let Lock::Untrusted(why) = lock { Some(why) } else { None };
@@ -119,6 +132,64 @@ fn run_check(folder: &Path, json: bool) -> End {
         print!("{}", report.text(std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()));
     }
     if report.ok() { End::Passed } else { End::NotPassed }
+}
+
+fn run_function(words: &[String]) -> Result<End, String> {
+    let [folder, name, inputs @ ..] = words else {
+        return Err("Give the folder, the function and its inputs, like `kavach run examples/ship ship 5 3 1`.".into());
+    };
+    let functions = match load(Path::new(folder), false) {
+        Ok(functions) => functions,
+        Err(end) => return Ok(end),
+    };
+    let Some(f) = functions.iter().find(|f| f.name == *name) else {
+        let names: Vec<&str> = functions.iter().map(|f| f.name.as_str()).collect();
+        return Err(format!("There is no function `{name}` in `{folder}`. It has: {}.", names.join(", ")));
+    };
+    let params: Vec<String> = f.params.iter().map(|p| format!("{}: {}", p.name, p.ty)).collect();
+    let takes = if params.is_empty() { "no inputs".into() } else { params.join(", ") };
+    if f.body.is_none() {
+        return Err(format!("`{name}` has rules but no code yet, so there is nothing to run."));
+    }
+    if inputs.len() != f.params.len() {
+        return Err(format!("`{name}` takes {takes}, but you gave {} input{}.", inputs.len(), if inputs.len() == 1 { "" } else { "s" }));
+    }
+    let mut args = Vec::new();
+    for (p, text) in f.params.iter().zip(inputs) {
+        let value = match p.ty {
+            Type::Int => text.parse::<i64>().ok().map(|n| Value::Int(n.into())),
+            Type::Bool => text.parse::<bool>().ok().map(Value::Bool),
+        };
+        let wanted = match p.ty {
+            Type::Int => format!("a whole number from {} to {}", i64::MIN, i64::MAX),
+            Type::Bool => "true or false".into(),
+        };
+        args.push(value.ok_or_else(|| format!("`{text}` cannot be used for `{}`, which must be {wanted}.", p.name))?);
+    }
+    for r in &f.requires {
+        match interp::holds(f, &r.expr, &args, None) {
+            Ok(true) => {}
+            Ok(false) => {
+                eprintln!("Not run: `{name}` does not allow these inputs, because it requires {r}");
+                return Ok(End::NotPassed);
+            }
+            Err(stop) => {
+                eprintln!("Not run: `requires {r}` cannot be worked out for these inputs: {}", stop.reason);
+                return Ok(End::NotPassed);
+            }
+        }
+    }
+    match Program::new(&functions).run(f, &args) {
+        Ending::Returned(value) => {
+            println!("{value}");
+            Ok(End::Passed)
+        }
+        Ending::Stopped(kind, pos) => {
+            eprintln!("`{name}` stopped at {}:{}: {kind}", f.file, pos.line);
+            Ok(End::NotPassed)
+        }
+        Ending::Broken(why) => Err(format!("{why}. That is a bug in Kavach; please report it.")),
+    }
 }
 
 /// The person at the keyboard. This talks to the terminal itself, so approval

@@ -12,6 +12,8 @@ num-traits = "0.2.19"
 rpassword = "8.0.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.158"
+wasm-encoder = "0.264.0"
+wasmi = { version = "2.0.6", default-features = false, features = ["std", "validate"] }
 
 # Hashing a passphrase is slow on purpose, and far too slow without optimising.
 [profile.dev.package."*"]

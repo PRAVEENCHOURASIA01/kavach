@@ -21,9 +21,25 @@ impl fmt::Display for Value {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopKind {
+    Overflow,
+    DivideByZero,
+}
+
+impl fmt::Display for StopKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            StopKind::Overflow => "a number does not fit in Int",
+            StopKind::DivideByZero => "something is divided by zero",
+        })
+    }
+}
+
 /// The program stopped with an error instead of returning.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stop {
+    pub kind: StopKind,
     pub pos: Pos,
     pub reason: String,
 }
@@ -169,7 +185,7 @@ impl<'a> Env<'a> {
             return Ok(Value::Int(n));
         }
         let limit = if n > BigInt::zero() { "too big" } else { "too small" };
-        Err(Stop { pos: e.pos, reason: format!("`{e}` is {n}, which is {limit} for Int") })
+        Err(Stop { kind: StopKind::Overflow, pos: e.pos, reason: format!("`{e}` is {n}, which is {limit} for Int") })
     }
 
     fn eval(&mut self, e: &Expr) -> Result<Value, Stop> {
@@ -188,7 +204,7 @@ impl<'a> Env<'a> {
             ExprKind::Arith(op, a, b) => {
                 let (a, b) = (self.number(a)?, self.number(b)?);
                 if matches!(op, Arith::Div | Arith::Rem) && b.is_zero() {
-                    return Err(Stop { pos: e.pos, reason: format!("`{e}` divides by zero") });
+                    return Err(Stop { kind: StopKind::DivideByZero, pos: e.pos, reason: format!("`{e}` divides by zero") });
                 }
                 // Division goes toward zero, and `%` is what is left over.
                 let n = match op {

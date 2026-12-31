@@ -2,14 +2,15 @@
 
 use crate::approval::{Approved, Status};
 use crate::ast::{Function, Problem};
-use crate::check::{Outcome, RuleResult};
+use crate::interp::Value;
+use crate::check::{Compiled, Outcome, Results, RuleResult};
 use serde_json::{Map, Value as Json, json};
 use std::time::Duration;
 
 pub struct Checked {
     pub function: Function,
     pub status: Status,
-    pub rules: Vec<RuleResult>,
+    pub results: Results,
 }
 
 pub struct Report {
@@ -24,12 +25,14 @@ pub struct Report {
 }
 
 impl Checked {
-    pub fn worst(&self) -> &Outcome {
-        self.rules.iter().map(|r| &r.outcome).min_by_key(|o| o.rank()).expect("every function has the built-in rule")
+    /// The worst result among the rules and the compiled program.
+    fn rank(&self) -> u8 {
+        let rules = self.results.rules.iter().map(|r| r.outcome.rank());
+        rules.chain([self.results.compiled.rank()]).min().expect("every function has the built-in rule")
     }
 
     fn passes(&self) -> bool {
-        self.worst().rank() >= 2 && matches!(self.status, Status::Approved { .. })
+        self.rank() >= 2 && matches!(self.status, Status::Approved { .. })
     }
 }
 
@@ -39,13 +42,8 @@ impl Report {
     }
 
     pub fn text(&self, color: bool) -> String {
-        let paint = |o: &Outcome, text: String| {
-            let code = match o {
-                Outcome::Proved => "32",
-                Outcome::Tested { .. } => "36",
-                Outcome::Failed(_) => "1;31",
-                Outcome::NotChecked { .. } => "33",
-            };
+        let paint = |rank: u8, text: String| {
+            let code = ["1;31", "33", "36", "32"][rank as usize];
             if color { format!("\x1b[{code}m{text}\x1b[0m") } else { text }
         };
         let mut out = String::new();
@@ -59,7 +57,7 @@ impl Report {
         }
         for c in &self.functions {
             let f = &c.function;
-            line(format!("{:<58} {}", format!("{}  {}:{}", f.name, f.file, f.pos.line), paint(c.worst(), word(c.worst()).to_uppercase())));
+            line(format!("{:<58} {}", format!("{}  {}:{}", f.name, f.file, f.pos.line), paint(c.rank(), word(c.rank()).to_uppercase())));
             match &c.status {
                 Status::Approved { on } => line(format!("  contract approved on {on}")),
                 Status::New => line("  contract NOT APPROVED yet; a person must run `kavach approve`".into()),
@@ -73,13 +71,13 @@ impl Report {
                 }
             }
             // One line is enough when nothing was checked for one shared reason.
-            if let Some(why) = shared_reason(&c.rules) {
+            if let Some(why) = shared_reason(&c.results.rules) {
                 line(format!("  {why}\n"));
                 continue;
             }
             line(String::new());
-            for r in &c.rules {
-                line(format!("  {} {}", paint(&r.outcome, format!("{:<12}", word(&r.outcome))), r.name));
+            for r in &c.results.rules {
+                line(format!("  {} {}", paint(r.outcome.rank(), format!("{:<12}", word(r.outcome.rank()))), r.name));
                 let mut detail = |text: String| line(format!("               {text}"));
                 if let Some(formula) = r.formula.as_ref().filter(|f| **f != r.name) {
                     detail(formula.clone());
@@ -106,6 +104,24 @@ impl Report {
                     }
                 }
             }
+            let compiled = &c.results.compiled;
+            // The compiled program was only run, so a match is "tested".
+            let rank = compiled.rank().min(2);
+            line(format!("  {} compiled program does the same as the source", paint(rank, format!("{:<12}", word(rank)))));
+            let mut detail = |text: String| line(format!("               {text}"));
+            match compiled {
+                Compiled::Same { inputs } => detail(format!("{} input{} gave the same answer", thousands(*inputs), if *inputs == 1 { "" } else { "s" })),
+                Compiled::NotCompared { why } => detail(why.clone()),
+                Compiled::Different { input, interpreter, compiled } => {
+                    let input: Vec<String> = input.iter().map(|(n, v)| format!("{n} = {v}")).collect();
+                    if !input.is_empty() {
+                        detail(format!("input     {}", input.join(", ")));
+                    }
+                    detail(format!("source    {interpreter}"));
+                    detail(format!("compiled  {compiled}"));
+                    detail(COMPILER_BUG.into());
+                }
+            }
             line(String::new());
         }
         for (name, approved) in &self.missing {
@@ -115,7 +131,7 @@ impl Report {
             }
             line("  Put it back, or ask a person to run `kavach approve` to remove it.\n".into());
         }
-        let count = |rank: u8| self.functions.iter().filter(|c| c.worst().rank() == rank).count();
+        let count = |rank: u8| self.functions.iter().filter(|c| c.rank() == rank).count();
         let total = self.functions.len();
         line(format!(
             "{total} function{}: {} proved, {} tested, {} failed, {} not checked. {:.2} s",
@@ -151,13 +167,16 @@ impl Report {
 
 const KAVACH_BUG: &str = "Z3 called this proved, but running it failed. That is a bug in Kavach; please report it.";
 
+const COMPILER_BUG: &str = "That is a bug in Kavach's compiler, not in this code; please report it.";
+
 fn function_json(c: &Checked) -> Json {
     let f = &c.function;
     let (approval, next) = match &c.status {
-        Status::Approved { .. } => (json!({"status": "approved"}), match c.worst() {
-            Outcome::Failed(_) => format!("Change only the body of `{}`. Its contract is locked.", f.name),
-            Outcome::NotChecked { .. } if f.body.is_none() => format!("Write the body of `{}`. Its contract is locked.", f.name),
-            Outcome::NotChecked { .. } => "Read `why` for each rule. If the contract itself is at fault, ask a person.".into(),
+        Status::Approved { .. } => (json!({"status": "approved"}), match c.rank() {
+            _ if matches!(c.results.compiled, Compiled::Different { .. }) => format!("Tell the person. {COMPILER_BUG}"),
+            0 => format!("Change only the body of `{}`. Its contract is locked.", f.name),
+            1 if f.body.is_none() => format!("Write the body of `{}`. Its contract is locked.", f.name),
+            1 => "Read `why` for each rule. If the contract itself is at fault, ask a person.".into(),
             _ => "Nothing to do.".into(),
         }),
         Status::New => (json!({"status": "not approved"}), "Ask a person to run `kavach approve`. You cannot approve it.".into()),
@@ -170,11 +189,23 @@ fn function_json(c: &Checked) -> Json {
         "function": f.name,
         "file": f.file,
         "line": f.pos.line,
-        "result": word(c.worst()),
+        "result": word(c.rank()),
         "approval": approval,
         "next": next,
-        "rules": c.rules.iter().map(rule_json).collect::<Vec<_>>(),
+        "rules": c.results.rules.iter().map(rule_json).collect::<Vec<_>>(),
+        "compiled_program": match &c.results.compiled {
+            Compiled::Same { inputs } => json!({"result": "tested", "inputs_with_the_same_answer": inputs}),
+            Compiled::NotCompared { why } => json!({"result": "not checked", "why": why}),
+            Compiled::Different { input, interpreter, compiled } => {
+                json!({"result": "failed", "input": input_json(input), "source": interpreter, "compiled": compiled})
+            }
+        },
     })
+}
+
+/// Values are text, because JSON numbers lose digits in some readers.
+fn input_json(input: &[(String, Value)]) -> Json {
+    Json::Object(input.iter().map(|(n, v)| (n.clone(), json!(v.to_string()))).collect())
 }
 
 fn rule_json(r: &RuleResult) -> Json {
@@ -184,7 +215,7 @@ fn rule_json(r: &RuleResult) -> Json {
     if let Some(formula) = &r.formula {
         put("formula", json!(formula));
     }
-    put("result", json!(word(&r.outcome)));
+    put("result", json!(word(r.outcome.rank())));
     match &r.outcome {
         Outcome::Proved => {}
         Outcome::Tested { inputs, why_not_proved } => {
@@ -195,9 +226,7 @@ fn rule_json(r: &RuleResult) -> Json {
             put("why", json!(why));
         }
         Outcome::Failed(x) => {
-            // Values are text, because JSON numbers lose digits in some readers.
-            let input: Map<String, Json> = x.input.iter().map(|(n, v)| (n.clone(), json!(v.to_string()))).collect();
-            put("input", Json::Object(input));
+            put("input", input_json(&x.input));
             put("expected", json!(x.expected));
             put("actual", json!(x.actual));
             put("line", json!(x.line));
@@ -213,13 +242,9 @@ pub fn problems_json(problems: &[Problem]) -> Json {
     json!({ "ok": false, "problems": problems })
 }
 
-fn word(o: &Outcome) -> &'static str {
-    match o {
-        Outcome::Proved => "proved",
-        Outcome::Tested { .. } => "tested",
-        Outcome::Failed(_) => "failed",
-        Outcome::NotChecked { .. } => "not checked",
-    }
+/// The name of each level, by rank.
+fn word(rank: u8) -> &'static str {
+    ["failed", "not checked", "tested", "proved"][rank as usize]
 }
 
 fn shared_reason(rules: &[RuleResult]) -> Option<&str> {

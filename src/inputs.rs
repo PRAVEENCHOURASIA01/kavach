@@ -104,7 +104,7 @@ pub fn size(input: &[Value]) -> (BigUint, usize, Vec<BigUint>) {
 }
 
 /// Repeatedly try simpler inputs that still fail, until none is found.
-pub fn shrink(mut input: Vec<Value>, still_fails: impl Fn(&[Value]) -> bool) -> Vec<Value> {
+pub fn shrink(mut input: Vec<Value>, mut still_fails: impl FnMut(&[Value]) -> bool) -> Vec<Value> {
     loop {
         let current = size(&input);
         let better = simpler(&input).into_iter().find(|c| size(c) < current && still_fails(c));

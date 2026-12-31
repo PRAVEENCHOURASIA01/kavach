@@ -11,3 +11,4 @@ pub mod project;
 pub mod report;
 pub mod solver;
 pub mod types;
+pub mod wasm;
