@@ -1,0 +1,270 @@
+[
+  {
+    "id": "adult",
+    "mistake": "exclusive age cutoff",
+    "contract": "fn solve(age: Int) -> Bool\n  requires age >= 0\n  ensures result == (age >= 18)",
+    "correct": "return age >= 18",
+    "mutant": "return age > 18",
+    "oracle": {
+      "input": [
+        "18"
+      ],
+      "output": "true"
+    }
+  },
+  {
+    "id": "saturating-add",
+    "mistake": "addition before overflow check",
+    "contract": "fn solve(a: Int, b: Int) -> Int\n  requires a >= 0 and b >= 0\n  ensures a + b <= 9223372036854775807 implies result == a + b\n  ensures a + b > 9223372036854775807 implies result == 9223372036854775807",
+    "correct": "if a > 9223372036854775807 - b { return 9223372036854775807 }\nreturn a + b",
+    "mutant": "let total = a + b\nif total < 0 { return 9223372036854775807 }\nreturn total",
+    "oracle": {
+      "input": [
+        "9223372036854775807",
+        "1"
+      ],
+      "output": "9223372036854775807"
+    }
+  },
+  {
+    "id": "clamp",
+    "mistake": "returns the wrong bound",
+    "contract": "fn solve(n: Int, lower: Int, upper: Int) -> Int\n  requires lower <= upper\n  ensures n < lower implies result == lower\n  ensures n > upper implies result == upper\n  ensures lower <= n <= upper implies result == n",
+    "correct": "if n < lower { return lower }\nif n > upper { return upper }\nreturn n",
+    "mutant": "if n < lower { return lower }\nif n > upper { return lower }\nreturn n",
+    "oracle": {
+      "input": [
+        "3",
+        "0",
+        "2"
+      ],
+      "output": "2"
+    }
+  },
+  {
+    "id": "buffer-position",
+    "mistake": "allows an index equal to the length",
+    "contract": "fn solve(position: Int, length: Int) -> Bool\n  requires length >= 0\n  ensures result == (0 <= position < length)",
+    "correct": "return 0 <= position < length",
+    "mutant": "return 0 <= position <= length",
+    "oracle": {
+      "input": [
+        "1",
+        "1"
+      ],
+      "output": "false"
+    }
+  },
+  {
+    "id": "signed-remainder",
+    "mistake": "forces a signed remainder to be positive",
+    "contract": "fn solve(x: Int) -> Int\n  ensures result == x - (x / 7) * 7",
+    "correct": "return x % 7",
+    "mutant": "let r = x % 7\nif r < 0 { return r + 7 }\nreturn r",
+    "oracle": {
+      "input": [
+        "-1"
+      ],
+      "output": "-1"
+    }
+  },
+  {
+    "id": "tax",
+    "mistake": "truncates instead of rounding",
+    "contract": "fn solve(price: Decimal(2), rate: Int) -> Decimal(2)\n  requires 0 <= price <= 1000000\n  requires 0 <= rate <= 100\n  ensures result == round(price * rate / 100, 2, half_up)",
+    "correct": "return round(price * rate / 100, 2, half_up)",
+    "mutant": "return round(price * rate / 100, 2, down)",
+    "oracle": {
+      "input": [
+        "0.01",
+        "50"
+      ],
+      "output": "0.01"
+    }
+  },
+  {
+    "id": "even-rounding",
+    "mistake": "rounds a tie away from zero",
+    "contract": "fn solve(x: Decimal(2)) -> Decimal(1)\n  ensures result == round(x, 1, half_even)",
+    "correct": "return round(x, 1, half_even)",
+    "mutant": "return round(x, 1, half_up)",
+    "oracle": {
+      "input": [
+        "1.25"
+      ],
+      "output": "1.2"
+    }
+  },
+  {
+    "id": "discount",
+    "mistake": "uses the wrong basis-point divisor",
+    "contract": "fn solve(price: Decimal(2), points: Int) -> Decimal(2)\n  requires 0 <= price <= 1000\n  requires 0 <= points <= 10000\n  ensures result == price - round(price * points / 10000, 2, half_even)",
+    "correct": "return price - round(price * points / 10000, 2, half_even)",
+    "mutant": "return price - round(price * points / 1000, 2, half_even)",
+    "oracle": {
+      "input": [
+        "1.00",
+        "1000"
+      ],
+      "output": "0.90"
+    }
+  },
+  {
+    "id": "absolute",
+    "mistake": "negating the smallest Int overflows",
+    "contract": "fn solve(x: Int) -> Int\n  ensures x == -9223372036854775808 implies result == 9223372036854775807\n  ensures -9223372036854775808 < x < 0 implies result == -x\n  ensures x >= 0 implies result == x",
+    "correct": "if x == -9223372036854775808 { return 9223372036854775807 }\nif x < 0 { return -x }\nreturn x",
+    "mutant": "if x < 0 { return -x }\nreturn x",
+    "oracle": {
+      "input": [
+        "-9223372036854775808"
+      ],
+      "output": "9223372036854775807"
+    }
+  },
+  {
+    "id": "score",
+    "mistake": "uses an incorrect multiplier outside the contract",
+    "contract": "fn solve(n: Int) -> Int\n  requires 0 <= n <= 100\n  ensures result >= 0",
+    "correct": "return n * 2",
+    "mutant": "return n * 3",
+    "oracle": {
+      "input": [
+        "3"
+      ],
+      "output": "6"
+    }
+  },
+  {
+    "id": "first-item",
+    "mistake": "reads the second item",
+    "contract": "fn solve(items: List(Int)) -> Int\n  requires len(items) > 0\n  ensures result == items[0]",
+    "correct": "return items[0]",
+    "mutant": "return items[1]",
+    "oracle": {
+      "input": [
+        "[8]"
+      ],
+      "output": "8"
+    }
+  },
+  {
+    "id": "append",
+    "mistake": "appends an adjusted value",
+    "contract": "fn solve(items: List(Int), x: Int) -> List(Int)\n  requires -1000 <= x <= 1000\n  ensures len(result) == len(items) + 1\n  ensures result[len(items)] == x",
+    "correct": "var output = items\npush(output, x)\nreturn output",
+    "mutant": "var output = items\npush(output, x + 1)\nreturn output",
+    "oracle": {
+      "input": [
+        "[1, 2]",
+        "3"
+      ],
+      "output": "[1, 2, 3]"
+    }
+  },
+  {
+    "id": "first-scalar",
+    "mistake": "reads the second Unicode scalar",
+    "contract": "fn solve(text: Text) -> Text\n  requires len(text) > 0\n  ensures result == text[0]",
+    "correct": "return text[0]",
+    "mutant": "return text[1]",
+    "oracle": {
+      "input": [
+        "\"é\""
+      ],
+      "output": "\"é\""
+    }
+  },
+  {
+    "id": "text-length",
+    "mistake": "includes an extra character",
+    "contract": "fn solve(text: Text) -> Int\n  ensures result == len(text)",
+    "correct": "return len(text)",
+    "mutant": "return len(text) + 1",
+    "oracle": {
+      "input": [
+        "\"é🪴\""
+      ],
+      "output": "2"
+    }
+  },
+  {
+    "id": "record-range",
+    "mistake": "excludes the inclusive upper bound",
+    "contract": "struct Bounds { lower: Int, upper: Int }\nfn solve(bounds: Bounds, n: Int) -> Bool\n  ensures result == (bounds.lower <= n <= bounds.upper)",
+    "correct": "return bounds.lower <= n <= bounds.upper",
+    "mutant": "return bounds.lower <= n < bounds.upper",
+    "oracle": {
+      "input": [
+        "Bounds { lower: 0, upper: 4 }",
+        "4"
+      ],
+      "output": "true"
+    }
+  },
+  {
+    "id": "plan-price",
+    "mistake": "charges for a zero-seat plan",
+    "contract": "enum Plan { Free, Pro, Team(seats: Int) }\nfn solve(plan: Plan) -> Int\n  ensures plan == Plan.Free implies result == 0\n  ensures plan == Plan.Pro implies result == 12\n  ensures plan == Plan.Team(0) implies result == 0\n  ensures result >= 0",
+    "correct": "match plan {\n  Plan.Free => { return 0 }\n  Plan.Pro => { return 12 }\n  Plan.Team(seats) => { if seats <= 0 { return 0 }\n    return 9 }\n}",
+    "mutant": "match plan {\n  Plan.Free => { return 0 }\n  Plan.Pro => { return 12 }\n  Plan.Team(seats) => { return 9 }\n}",
+    "oracle": {
+      "input": [
+        "Plan.Team(0)"
+      ],
+      "output": "0"
+    }
+  },
+  {
+    "id": "loop-count",
+    "mistake": "runs the loop one too few times",
+    "contract": "fn solve(n: Int) -> Int\n  requires 0 <= n <= 200\n  ensures result == n",
+    "correct": "var count = 0\nfor i in 0..n\n  invariant count == i\n{ count = count + 1 }\nreturn count",
+    "mutant": "var count = 0\nfor i in 0..n - 1\n  invariant count == i\n{ count = count + 1 }\nreturn count",
+    "oracle": {
+      "input": [
+        "1"
+      ],
+      "output": "1"
+    }
+  },
+  {
+    "id": "constant-list",
+    "mistake": "appends the wrong value",
+    "contract": "fn solve(n: Int) -> List(Int)\n  requires 0 <= n <= 200\n  ensures len(result) == n\n  ensures all(p in result: p == 2)",
+    "correct": "var items: List(Int) = []\nfor i in 0..n { push(items, 2) }\nreturn items",
+    "mutant": "var items: List(Int) = []\nfor i in 0..n { push(items, 3) }\nreturn items",
+    "oracle": {
+      "input": [
+        "2"
+      ],
+      "output": "[2, 2]"
+    }
+  },
+  {
+    "id": "modular-call",
+    "mistake": "subtracts one after a helper call",
+    "contract": "fn twice(x: Int) -> Int\n  requires 0 <= x <= 1000\n  ensures result == 2 * x\n{ return x + x }\n\nfn solve(x: Int) -> Int\n  requires 0 <= x <= 200\n  ensures result == 4 * x",
+    "correct": "return twice(twice(x))",
+    "mutant": "return twice(twice(x)) - 1",
+    "oracle": {
+      "input": [
+        "3"
+      ],
+      "output": "12"
+    }
+  },
+  {
+    "id": "rare-text",
+    "mistake": "rejects a rare but allowed customer code",
+    "contract": "fn solve(text: Text) -> Bool\n  ensures result == (len(text) > 0)",
+    "correct": "return len(text) > 0",
+    "mutant": "if text == \"subscription-internal-827\" { return false }\nreturn len(text) > 0",
+    "oracle": {
+      "input": [
+        "\"subscription-internal-827\""
+      ],
+      "output": "true"
+    }
+  }
+]
