@@ -276,6 +276,10 @@ fn check_with(project: &Project, f: &Function, program: &mut Program, answers: O
         return not_checked(f, &format!("it needs `{name}`, which has no code yet"));
     }
     let answers = answers.expect("asked for every function with code").clone();
+    let solver_problem = answers.all().find_map(|answer| match answer {
+        Answer::Trouble(why) => Some(why.clone()),
+        _ => None,
+    });
     if answers.impossible == Answer::Holds {
         return not_checked(f, "no input can ever satisfy `requires`, so the rules say nothing");
     }
@@ -294,7 +298,7 @@ fn check_with(project: &Project, f: &Function, program: &mut Program, answers: O
     let mut broken: Vec<Option<Vec<Value>>> = vec![None; proofs.len()];
     let mut unclear: Vec<Option<String>> = vec![None; proofs.len()];
     let mut different: Option<Vec<Value>> = None;
-    let (mut allowed, mut misses) = (0, 0);
+    let (mut allowed, mut misses, mut compared) = (0, 0, 0);
     for input in Inputs::new(f, hints) {
         misses += 1;
         if misses > MAX_MISSES {
@@ -307,8 +311,13 @@ fn check_with(project: &Project, f: &Function, program: &mut Program, answers: O
         };
         allowed += 1;
         misses = 0;
-        if different.is_none() && program.problem().is_none() && !same(&tried.ran, || program.run(f, &input)) {
-            different = Some(input.clone());
+        let checks_code = !matches!(&tried.ran, Err(stop) if stop.kind == StopKind::NotAllowed || stop.kind == StopKind::LoopLimit);
+        if different.is_none() && program.problem().is_none() && checks_code {
+            if same(&tried.ran, || program.run(f, &input)) {
+                compared += 1;
+            } else {
+                different = Some(input.clone());
+            }
         }
         let timed_out = matches!(&tried.ran, Err(stop) if stop.kind == StopKind::LoopLimit);
         for (k, seen) in tried.seen.into_iter().enumerate() {
@@ -343,6 +352,8 @@ fn check_with(project: &Project, f: &Function, program: &mut Program, answers: O
             Outcome::Failed(failure(project, f, k, input.clone(), *proof == Answer::Holds, &invariants))
         } else if let Some(why) = &unclear[k] {
             Outcome::NotChecked { why: why.clone() }
+        } else if let Some(why) = &solver_problem {
+            Outcome::NotChecked { why: why.clone() }
         } else if *proof == Answer::Holds {
             Outcome::Proved
         } else if passed[k] < enough {
@@ -365,10 +376,10 @@ fn check_with(project: &Project, f: &Function, program: &mut Program, answers: O
         Compiled::NotCompared { why: why.to_string() }
     } else if let Some(input) = different {
         difference(project, f, program, input)
-    } else if allowed == 0 {
-        Compiled::NotCompared { why: "no input was found that satisfies `requires`".into() }
+    } else if compared == 0 {
+        Compiled::NotCompared { why: "no input completed a comparison within the execution limit and call preconditions".into() }
     } else {
-        Compiled::Same { inputs: allowed }
+        Compiled::Same { inputs: compared }
     };
     let rules = rules(f).zip(outcomes).map(|((name, formula), outcome)| RuleResult { name, formula, outcome }).collect();
     Results { rules, compiled, passed }

@@ -44,6 +44,7 @@ fn never_proved_without_a_working_solver() {
     ] {
         let out = with_fake_z3(name, script);
         assert!(!out.contains("\"proved\""), "{name}: {out}");
-        assert!(out.contains("\"tested\"") && out.contains(reason), "{name}: {out}");
+        let result = if name == "missing" { "tested" } else { "not checked" };
+        assert!(out.contains(&format!("\"result\": \"{result}\"")) && out.contains(reason), "{name}: {out}");
     }
 }

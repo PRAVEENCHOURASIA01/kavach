@@ -84,8 +84,65 @@ pub fn ask(project: &Project, f: &Function) -> Answers {
 
 /// Is there any input that satisfies this contract's `requires`?
 pub fn requires_impossible(f: &Function) -> bool {
-    let only_contract = Function { body: None, ensures: Vec::new(), ..f.clone() };
-    ask(&Project::default(), &only_contract).impossible == Answer::Holds
+    audit(f).impossible
+}
+
+#[derive(Default)]
+pub struct Audit {
+    pub impossible: bool,
+    pub always_true: Vec<String>,
+    pub unavailable: Option<String>,
+}
+
+/// Ask whether a rule adds any information, independent of the implementation.
+pub fn audit(f: &Function) -> Audit {
+    if f.uses_text || f.collection_rules {
+        let always_true = f.requires.iter().chain(&f.ensures).filter(|r| matches!(r.expr.kind, ExprKind::Bool(true)))
+            .map(|r| r.name()).collect();
+        let impossible = f.requires.first().is_some_and(|r| matches!(r.expr.kind, ExprKind::Bool(false)));
+        return Audit { impossible, always_true, unavailable: Some("solver audit unavailable for this text or collection rule".into()) };
+    }
+    let project = Project::default();
+    let mut question = Translation::new(&project, f, false);
+    let vars: Vec<_> = f.params.iter().map(|p| (p.name.clone(), p.ty.clone(), format!("in_{}", p.name))).collect();
+    question.declare("candidate_result", &f.returns);
+    let ensures: Vec<_> = f.ensures.iter().map(|rule| {
+        let mut needs = Vec::new();
+        let result = Some("candidate_result");
+        let term = question.expr(&rule.expr, &Context { vars: &vars, result, code: false }, "true", &mut needs);
+        needs.push(term);
+        and(&needs)
+    }).collect();
+    let mut z3 = Z3::start(&question.setup);
+    let mut audit = Audit::default();
+    match z3.ask(f, &[], &and(&question.requires_clear)) {
+        Answer::Holds => {}
+        Answer::Suspect(_) => {
+            audit.unavailable = Some("a precondition is undefined for an input".into());
+            return audit;
+        }
+        Answer::Unknown(why) | Answer::Trouble(why) => {
+            audit.unavailable = Some(why);
+            return audit;
+        }
+    }
+    let requires = and(&question.requires);
+    audit.impossible = z3.ask(f, &[&requires], "false") == Answer::Holds;
+    if audit.impossible { return audit; }
+    for (i, rule) in f.requires.iter().enumerate() {
+        let earlier = and(&question.requires[..i]);
+        if z3.ask(f, &[&earlier], &question.requires[i]) == Answer::Holds {
+            audit.always_true.push(format!("requires {}", rule.name()));
+        }
+    }
+    for (rule, term) in f.ensures.iter().zip(ensures) {
+        match z3.ask(f, &[&requires], &term) {
+            Answer::Holds => audit.always_true.push(format!("ensures {}", rule.name())),
+            Answer::Trouble(why) => { audit.unavailable = Some(why); break; }
+            _ => {}
+        }
+    }
+    audit
 }
 
 fn and(terms: &[String]) -> String {
@@ -535,6 +592,7 @@ impl Z3 {
     /// Given the facts, can the goal be false?
     fn ask(&mut self, f: &Function, facts: &[&str], goal: &str) -> Answer {
         let answer = match &mut self.0 {
+            Err(why) if why == "Z3 is not installed" => return Answer::Unknown(why.clone()),
             Err(why) => return Answer::Trouble(why.clone()),
             Ok(z3) => z3.ask(f, facts, goal),
         };
@@ -633,6 +691,10 @@ impl Process {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) { self.stop(); }
 }
 
 /// Read `((in_a 5) (in_b (- 3)))` in the order of the function's inputs.

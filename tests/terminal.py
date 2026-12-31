@@ -101,8 +101,10 @@ try:
     expect("STOPPED: 5 attempts failed" in out.stdout, "the loop stops after five failed attempts", out.stdout)
     write(CODE)
     expect(check().returncode == 1, "correct code still waits for a person")
-    code, screen = person("y")
-    expect(code == 0 and "failed 5 times" in screen and "assphrase" not in screen, "the person can allow more attempts", screen)
+    code, screen = person("y", "wrong pass")
+    expect(code == 2 and check().returncode == 1, "a wrong passphrase cannot allow more attempts", screen)
+    code, screen = person("y", "secret pass")
+    expect(code == 0 and "Allowed more repair attempts" in screen, "the person can allow more attempts", screen)
     expect(check().returncode == 0, "then it passes")
 finally:
     shutil.rmtree(root)

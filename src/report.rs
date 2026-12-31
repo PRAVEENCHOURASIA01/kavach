@@ -1,12 +1,13 @@
 //! Shows results to a person, or as JSON to an assistant.
 
 use crate::approval::{Approved, Status};
-use crate::ast::{Function, Problem};
+use crate::ast::{Function, Problem, Project};
 use crate::interp::Value;
 use crate::saved::MAX_ATTEMPTS;
 use crate::check::{Compiled, Outcome, Results, RuleResult};
 use serde_json::{Map, Value as Json, json};
 use std::time::Duration;
+use std::fmt::Write;
 
 pub struct Checked {
     pub function: Function,
@@ -175,6 +176,73 @@ impl Report {
                 "next": "Put this function back. Only a person can remove an approved contract.",
             })).collect::<Vec<_>>(),
         })
+    }
+
+    pub fn review(&self, project: &Project) -> String {
+        let mut out = String::new();
+        let status = if self.ok() { "PASS" } else { "NOT PASSED" };
+        let key = self.key.as_deref().unwrap_or("none");
+        let _ = writeln!(out, "Kavach review · {status} · approval key {key}");
+        if let Some(why) = &self.lock_problem {
+            let _ = writeln!(out, "Approvals need attention: {why}");
+        }
+        for checked in &self.functions {
+            let f = &checked.function;
+            let _ = writeln!(out, "\n{} · {}:{}", f.name, f.file, f.pos.line);
+            let (heading, contract) = match &checked.status {
+                Status::Approved { on } => (format!("Approved {on}"), f.contract()),
+                Status::New => ("Decision needed: approve this contract".into(), f.contract()),
+                Status::Changed { approved, now } => {
+                    let _ = writeln!(out, "Decision needed: restore or approve the contract change\n  {}", diff(approved, now).join("\n  "));
+                    ("Previously approved".into(), approved.clone())
+                }
+            };
+            let _ = writeln!(out, "  {heading}\n    {}", contract.replace('\n', "\n    "));
+            let rules: Vec<_> = checked.results.rules.iter().map(|r| match &r.outcome {
+                Outcome::Tested { inputs, .. } => format!("{}: tested ({inputs})", r.name),
+                other => format!("{}: {}", r.name, word(other.rank())),
+            }).collect();
+            let compiled = match &checked.results.compiled {
+                Compiled::Same { inputs } => format!("tested ({inputs})"),
+                Compiled::NotCompared { why } => format!("not checked ({why})"),
+                Compiled::Different { .. } => "failed (see `kavach check`)".into(),
+            };
+            let _ = writeln!(out, "  {}\n  Compiled program: {compiled}", rules.join(" · "));
+            if checked.stopped() {
+                let _ = writeln!(out, "  Decision needed: repair limit reached. A person can allow more attempts.");
+            }
+            if checked.rank() < 2 {
+                let _ = writeln!(out, "  See `kavach check --json` for failure inputs or unchecked reasons.");
+            }
+            if matches!(checked.status, Status::Changed { .. }) { continue; }
+            let audit = crate::solver::audit(f);
+            if f.ensures.is_empty() {
+                let _ = writeln!(out, "  Weak contract: no `ensures` describes the result.");
+            }
+            if audit.impossible {
+                let _ = writeln!(out, "  Decision needed: `requires` rules admit no inputs.");
+            }
+            for rule in audit.always_true {
+                let _ = writeln!(out, "  Weak rule: `{rule}` is always true in its contract context.");
+            }
+            if let Some(why) = audit.unavailable {
+                let _ = writeln!(out, "  Contract audit incomplete: {why}.");
+            }
+            if checked.rank() >= 2 && !checked.stopped() {
+                let mutations = crate::review::mutations(project, f);
+                let _ = writeln!(out, "  Mutation tests caught {} of {} changes tried.", mutations.caught, mutations.tried);
+                if let Some(witness) = mutations.witness {
+                    let args = f.params.iter().zip(witness.input).map(|(p, v)| format!("{} = {v}", p.name)).collect::<Vec<_>>().join(", ");
+                    let input = if args.is_empty() { "no arguments" } else { &args };
+                    let _ = writeln!(out, "  Weak contract: line {} {}. Input {input} accepts both {} and {}.",
+                        witness.line, witness.change, witness.original, witness.changed);
+                }
+            }
+        }
+        for (name, approval) in &self.missing {
+            let _ = writeln!(out, "\nDecision needed: restore or remove missing `{name}`\n  {}", approval.contract.replace('\n', "\n  "));
+        }
+        out
     }
 }
 

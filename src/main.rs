@@ -20,6 +20,7 @@ Kavach checks code against rules that a person approved.
   kavach check [folder] --json     the same, for an AI assistant to read
   kavach check [folder] --fresh    the same, without reusing saved results
   kavach approve [folder]          read and lock contracts (needs your passphrase)
+  kavach review [folder]           review approvals, results and weak contracts
   kavach run <folder> <function> [inputs]
                                    run the compiled program, like
                                    kavach run examples/ship ship 5 3 1
@@ -76,10 +77,10 @@ fn command() -> End {
     match (words.first().copied(), flags.as_slice()) {
         _ if words.len() > 2 => End::Error("Give one folder at most.\n\n".to_string() + HELP),
         (Some("check"), flags) if flags.iter().all(|f| matches!(*f, "--json" | "--fresh")) => {
-            run_check(folder, flags.contains(&"--json"), flags.contains(&"--fresh"))
+            run_check(folder, flags.contains(&"--json"), flags.contains(&"--fresh"), false)
         }
         (Some("approve"), []) => run_approve(folder).unwrap_or_else(End::Error),
-        (Some("review"), _) => End::Error("This command is planned, but it is not in this version yet.".into()),
+        (Some("review"), [] | ["--fresh"]) => run_check(folder, false, flags.contains(&"--fresh"), true),
         _ => End::Error(format!("Kavach does not understand `{}`.\n\n{HELP}", args.join(" "))),
     }
 }
@@ -102,7 +103,7 @@ fn load(folder: &Path, json: bool) -> Result<Project, End> {
     })
 }
 
-fn run_check(folder: &Path, json: bool, fresh: bool) -> End {
+fn run_check(folder: &Path, json: bool, fresh: bool, review: bool) -> End {
     let start = Instant::now();
     let project = match load(folder, json) {
         Ok(project) => project,
@@ -116,21 +117,31 @@ fn run_check(folder: &Path, json: bool, fresh: bool) -> End {
     let contracts = lock.contracts();
     let missing = approval::missing(&contracts, &project.functions).into_iter().map(|(n, a)| (n.clone(), a.clone())).collect();
     let mut saved = if fresh { Saved::fresh(folder) } else { Saved::open(folder) };
-    let changed = |f: &_| matches!(approval::status(&contracts, f), Status::Changed { .. }).then(|| "its contract was changed without approval".to_string());
-    let results = check::check_all(&project, changed, &mut saved);
-    saved.save();
     let mut attempts = Attempts::open(folder);
+    let skip = |f: &kavach::ast::Function| {
+        if matches!(approval::status(&contracts, f), Status::Changed { .. }) {
+            Some("its contract was changed without approval".into())
+        } else if attempts.stopped(&f.name) {
+            Some("the repair limit was reached; a person must allow more attempts".into())
+        } else {
+            None
+        }
+    };
+    let results = check::check_all(&project, skip, &mut saved);
+    saved.save();
     let mut functions: Vec<Checked> = Vec::new();
-    for (f, results) in project.functions.into_iter().zip(results) {
-        attempts.record(&f, &results);
+    for (f, results) in project.functions.iter().cloned().zip(results) {
+        if !review { attempts.record(&f, &results); }
         functions.push(Checked { status: approval::status(&contracts, &f), attempts: attempts.failed(&f.name), results, function: f });
     }
-    attempts.save();
+    if !review { attempts.save(); }
     // In the order a person reads them, not the order they call each other.
     functions.sort_by(|a, b| (&a.function.file, a.function.pos.line).cmp(&(&b.function.file, b.function.pos.line)));
     let lock_problem = if let Lock::Untrusted(why) = lock { Some(why) } else { None };
     let report = Report { functions, missing, lock_problem, key: keys.code(), time: start.elapsed() };
-    if json {
+    if review {
+        print!("{}", report.review(&project));
+    } else if json {
         println!("{:#}", report.json());
     } else {
         print!("{}", report.text(std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()));
@@ -256,8 +267,12 @@ fn run_approve(folder: &Path) -> Result<End, String> {
         if f.ensures.is_empty() {
             person.say("Warning: this contract has no `ensures`, so it says nothing about the result.\n");
         }
-        if solver::requires_impossible(f) {
+        let audit = solver::audit(f);
+        if audit.impossible {
             person.say("Warning: no input can satisfy these `requires`, so this contract checks nothing.\n");
+        }
+        for rule in audit.always_true {
+            person.say(&format!("Warning: `{rule}` is always true in this contract.\n"));
         }
         if person.agrees(&format!("Approve `{}`?", f.name)) {
             contracts.insert(f.name.clone(), Approved { contract: f.contract(), approved_on: approval::today() });
@@ -274,7 +289,7 @@ fn run_approve(folder: &Path) -> Result<End, String> {
         }
         person.say("");
     }
-    // More attempts change no contract, so they need a person but no passphrase.
+    // Resetting the repair limit also needs the person's approval key.
     let mut attempts = Attempts::open(folder);
     let mut allowed = false;
     for name in attempts.all_stopped() {
@@ -283,9 +298,8 @@ fn run_approve(folder: &Path) -> Result<End, String> {
             allowed = true;
         }
     }
-    attempts.save();
-    if decided == 0 {
-        person.say(if allowed { "No contract was changed." } else { "Nothing was approved or changed." });
+    if decided == 0 && !allowed {
+        person.say("Nothing was approved or changed.");
         return Ok(End::Passed);
     }
 
@@ -309,8 +323,14 @@ fn run_approve(folder: &Path) -> Result<End, String> {
         }
         keys.create(first)?
     };
-    approval::write_lock(folder, contracts, &key)?;
-    person.say(&format!("\nLocked {decided} decision{} with approval key {}.", if decided == 1 { "" } else { "s" }, keys.code().unwrap_or_default()));
+    if decided > 0 {
+        approval::write_lock(folder, contracts, &key)?;
+        person.say(&format!("\nLocked {decided} decision{} with approval key {}.", if decided == 1 { "" } else { "s" }, keys.code().unwrap_or_default()));
+    }
+    if allowed {
+        attempts.save();
+        person.say("Allowed more repair attempts.");
+    }
     Ok(End::Passed)
 }
 

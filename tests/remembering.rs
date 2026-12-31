@@ -145,7 +145,7 @@ fn five_failed_versions_stop_the_loop() {
     // Even correct code now waits for a person.
     p.write(&version(0));
     let report = p.check(&[]);
-    assert_eq!((&report["functions"][0]["result"], &report["functions"][0]["failed_attempts"]), (&"proved".into(), &5.into()));
+    assert_eq!((&report["functions"][0]["result"], &report["functions"][0]["failed_attempts"]), (&"not checked".into(), &5.into()));
     assert!(report["functions"][0]["next"].as_str().unwrap().starts_with("Stop."));
     assert_eq!(report["ok"], false);
 }
