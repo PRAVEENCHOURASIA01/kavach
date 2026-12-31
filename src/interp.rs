@@ -4,6 +4,7 @@
 use crate::ast::*;
 use num_bigint::BigInt;
 use num_traits::{Signed, ToPrimitive, Zero};
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -14,6 +15,7 @@ pub enum Value {
     /// 1.50 is 150 units with 2 places.
     Decimal(BigInt, u32),
     Bool(bool),
+    List(Vec<Value>),
 }
 
 impl Value {
@@ -31,7 +33,10 @@ impl Value {
 
     /// Whether every number in this value can be stored.
     pub fn fits(&self) -> bool {
-        self.units().is_none_or(|n| n.to_i64().is_some())
+        match self {
+            Value::List(items) => items.iter().all(Value::fits),
+            _ => self.units().is_none_or(|n| n.to_i64().is_some()),
+        }
     }
 }
 
@@ -41,6 +46,14 @@ impl fmt::Display for Value {
             Value::Int(n) => write!(f, "{n}"),
             Value::Decimal(units, places) => f.write_str(&show_decimal(units, *places)),
             Value::Bool(b) => write!(f, "{b}"),
+            Value::List(items) => {
+                f.write_str("[")?;
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 { f.write_str(", ")?; }
+                    write!(f, "{item}")?;
+                }
+                f.write_str("]")
+            }
         }
     }
 }
@@ -52,6 +65,7 @@ pub enum StopKind {
     /// A call with inputs that the called function's `requires` rules out.
     NotAllowed,
     LoopLimit,
+    OutOfRange,
 }
 
 impl fmt::Display for StopKind {
@@ -61,6 +75,7 @@ impl fmt::Display for StopKind {
             StopKind::DivideByZero => "something is divided by zero",
             StopKind::NotAllowed => "a function is called with inputs that its `requires` rules out",
             StopKind::LoopLimit => "execution reached the loop iteration limit",
+            StopKind::OutOfRange => "a list index is out of range",
         })
     }
 }
@@ -123,6 +138,11 @@ pub fn fill_in(f: &Function, rule: &Expr, args: &[Value]) -> Expr {
                 mentions_result(a) || mentions_result(b)
             }
             ExprKind::Compare(a, rest) => mentions_result(a) || rest.iter().any(|(_, e)| mentions_result(e)),
+            ExprKind::List(items) => items.iter().any(mentions_result),
+            ExprKind::Len(list) => mentions_result(list),
+            ExprKind::Index(list, item) | ExprKind::Append(list, item) | ExprKind::Across { list, body: item, .. } => {
+                mentions_result(list) || mentions_result(item)
+            }
         }
     }
     fn go(env: &mut Env, e: &Expr) -> Expr {
@@ -132,7 +152,7 @@ pub fn fill_in(f: &Function, rule: &Expr, args: &[Value]) -> Expr {
                 Ok(Value::Int(n)) => make(ExprKind::Int(n)),
                 Ok(Value::Decimal(units, places)) => make(ExprKind::Decimal(units, places)),
                 Ok(Value::Bool(b)) => make(ExprKind::Bool(b)),
-                Err(_) => e.clone(),
+                Ok(Value::List(_)) | Err(_) => e.clone(),
             };
         }
         let mut sub = |e: &Expr| Box::new(go(env, e));
@@ -171,7 +191,7 @@ struct Env<'a> {
     f: &'a Function,
     /// Only code can call functions; rules cannot.
     project: Option<&'a Project>,
-    vars: Vec<(&'a str, Value)>,
+    vars: Vec<(Cow<'a, str>, Value)>,
     result: Option<&'a Value>,
     /// Inside a rule, numbers have no size limit.
     unlimited: bool,
@@ -182,7 +202,7 @@ struct Env<'a> {
 impl<'a> Env<'a> {
     fn new(f: &'a Function, args: &[Value], result: Option<&'a Value>, unlimited: bool) -> Self {
         assert_eq!(f.params.len(), args.len());
-        let vars = f.params.iter().map(|p| p.name.as_str()).zip(args.iter().cloned()).collect();
+        let vars = f.params.iter().map(|p| Cow::Borrowed(p.name.as_str())).zip(args.iter().cloned()).collect();
         Env { f, project: None, vars, result, unlimited, budget: None, observations: None }
     }
 
@@ -192,11 +212,11 @@ impl<'a> Env<'a> {
             match stmt {
                 Stmt::Declare { name, value, .. } => {
                     let value = self.eval(value)?;
-                    self.vars.push((name, value));
+                    self.vars.push((Cow::Borrowed(name), value));
                 }
                 Stmt::Assign { name, value, .. } => {
                     let value = self.eval(value)?;
-                    let slot = self.vars.iter_mut().find(|(n, _)| n == name);
+                    let slot = self.vars.iter_mut().find(|(n, _)| n.as_ref() == name);
                     slot.expect("checked name").1 = value;
                 }
                 Stmt::If { cond, then, otherwise, .. } => {
@@ -231,7 +251,7 @@ impl<'a> Env<'a> {
             LoopRange::For { name, start, end } => {
                 let start = self.eval(start)?;
                 let end = self.units(end)?;
-                self.vars.push((name, start));
+                self.vars.push((Cow::Borrowed(name), start));
                 Some(end)
             }
             LoopRange::While(_) => None,
@@ -294,6 +314,35 @@ impl<'a> Env<'a> {
         }
     }
 
+    fn list(&mut self, e: &Expr) -> Result<Vec<Value>, Stop> {
+        match self.eval(e)? {
+            Value::List(items) => Ok(items),
+            _ => unreachable!("checked list type"),
+        }
+    }
+
+    fn across(&mut self, kind: Across, name: &str, list: &Expr, body: &Expr) -> Result<Value, Stop> {
+        let items = self.list(list)?;
+        let mut sum = BigInt::zero();
+        for item in items {
+            self.vars.push((Cow::Owned(name.to_owned()), item));
+            let value = self.eval(body);
+            self.vars.pop();
+            let value = value?;
+            match kind {
+                Across::All if value == Value::Bool(false) => return Ok(Value::Bool(false)),
+                Across::Any if value == Value::Bool(true) => return Ok(Value::Bool(true)),
+                Across::Sum => sum += value.units().expect("sum of numbers"),
+                _ => {}
+            }
+        }
+        Ok(match kind {
+            Across::All => Value::Bool(true),
+            Across::Any => Value::Bool(false),
+            Across::Sum => Value::number(sum, body.ty.places().expect("a number")),
+        })
+    }
+
     /// The result of a calculation, or a stop if it cannot be stored.
     fn fits(&self, units: BigInt, e: &Expr) -> Result<Value, Stop> {
         let places = e.ty.places().expect("a number");
@@ -346,8 +395,24 @@ impl<'a> Env<'a> {
         Ok(match &e.kind {
             ExprKind::Int(n) => Value::Int(n.clone()),
             ExprKind::Bool(b) => Value::Bool(*b),
+            ExprKind::List(items) => Value::List(items.iter().map(|item| self.eval(item)).collect::<Result<_, _>>()?),
+            ExprKind::Len(list) => Value::Int(self.list(list)?.len().into()),
+            ExprKind::Index(list, index) => {
+                let items = self.list(list)?;
+                let index = self.units(index)?;
+                match index.to_usize().and_then(|index| items.get(index)) {
+                    Some(item) => item.clone(),
+                    None => return self.stop(StopKind::OutOfRange, e, format!("index {index} is out of range for a list of length {}", items.len())),
+                }
+            }
+            ExprKind::Append(list, item) => {
+                let mut items = self.list(list)?;
+                items.push(self.eval(item)?);
+                Value::List(items)
+            }
+            ExprKind::Across { kind, name, list, body } => self.across(*kind, name, list, body)?,
             ExprKind::Name(name) => {
-                self.vars.iter().find(|(n, _)| n == name).expect("checked name").1.clone()
+                self.vars.iter().find(|(n, _)| n.as_ref() == name).expect("checked name").1.clone()
             }
             ExprKind::Result => self.result.expect("`result` is only used in `ensures`").clone(),
             ExprKind::Neg(a) => {

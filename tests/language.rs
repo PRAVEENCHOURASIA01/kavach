@@ -190,7 +190,7 @@ fn mistakes_are_explained() {
         ("fn g(a: Int) -> Int { return 1 }\nfn h(a: Int) -> Int { return g(a > 1) }".into(), "`g` needs Int for `a`", "type Int"),
         ("fn g(a: Int) -> Int { return 1 }\nfn h(a: Int) -> Int\n  ensures g(a) == 1\n{ return 1 }".into(), "A rule cannot call `g`", "quietly change"),
         ("fn g(a: Int) -> Int { return 1 }\nfn h(a: Int) -> Int {\n g(a)\n return 1 }".into(), "result of `g(...)` is not used", "give it a name"),
-        (body("for i in 0..3 { }\nreturn 1"), "not in this version", "choose another"),
+        (body("for i in 0 { }\nreturn 1"), "Expected `..`", "separate the bounds"),
         (body("return a > 0 implies ok"), "only for rules", "use `if`"),
         (body("a + 1\nreturn a"), "Expected `=`", "a statement starts with"),
         ("fn f(a: i64) -> Int { return a }".into(), "`i64` is not a type", "`Decimal(2)`"),

@@ -5,7 +5,7 @@ use crate::lexer::{Tok, lex};
 
 /// Deeper nesting than any readable program needs. The limit means hostile
 /// input gets an error message instead of crashing Kavach.
-const MAX_DEPTH: u32 = 100;
+const MAX_DEPTH: u32 = 48;
 
 /// Read one file and add what it defines to the project.
 pub fn parse(file: &str, source: &str, project: &mut Project) -> Result<(), Problem> {
@@ -126,7 +126,15 @@ impl Parser<'_> {
                 self.expect(Tok::Sym(")"), "write it like `Decimal(2)`")?;
                 Ok(Type::number(places))
             }
-            other => self.problem(pos, format!("{} is not a type", describe(&other)), "use `Int`, `Decimal(2)` or `Bool`"),
+            Tok::Name(n) if n == "List" => {
+                self.deeper()?;
+                self.expect(Tok::Sym("("), "name the item type, like `List(Int)`")?;
+                let element = self.ty()?;
+                self.expect(Tok::Sym(")"), "close the list type with `)`")?;
+                self.depth -= 1;
+                Ok(Type::List(Box::new(element)))
+            }
+            other => self.problem(pos, format!("{} is not a type", describe(&other)), "use `Int`, `Decimal(2)`, `Bool` or `List(Int)`"),
         }
     }
 
@@ -193,7 +201,7 @@ impl Parser<'_> {
             }
         };
         let source: Vec<String> = self.tokens[start..self.at].iter().map(|(t, _)| describe(t)).collect();
-        Ok(Function { name, params, returns, requires, ensures, body, file: self.file.to_string(), pos, source: source.join(" "), calls: Vec::new(), missing_code: None })
+        Ok(Function { name, params, returns, requires, ensures, body, file: self.file.to_string(), pos, source: source.join(" "), calls: Vec::new(), missing_code: None, collection_rules: false })
     }
 
     fn rule(&mut self) -> Parsed<Rule> {
@@ -263,6 +271,17 @@ impl Parser<'_> {
             }
             Tok::Word("if") => self.if_stmt(),
             Tok::Word("for" | "while") => self.loop_stmt(),
+            Tok::Word("push") => {
+                self.next();
+                self.expect(Tok::Sym("("), "write `push(list, value)`")?;
+                let name = self.name("a list variable")?;
+                self.expect(Tok::Sym(","), "give the value to add after the comma")?;
+                let value = self.expr()?;
+                self.expect(Tok::Sym(")"), "close `push(list, value)` with `)`")?;
+                let list = Expr::new(ExprKind::Name(name.clone()), pos);
+                let value = Expr::new(ExprKind::Append(Box::new(list), Box::new(value)), pos);
+                Ok(Stmt::Assign { name, value, pos })
+            }
             Tok::Name(name) => {
                 self.next();
                 if *self.peek() == Tok::Sym("(") {
@@ -419,7 +438,17 @@ impl Parser<'_> {
     fn unary(&mut self) -> Parsed<Expr> {
         let pos = self.pos();
         if !self.accept(Tok::Sym("-")) {
-            return self.atom();
+            let mut item = self.atom()?;
+            let before = self.depth;
+            while self.accept(Tok::Sym("[")) {
+                self.deeper()?;
+                let pos = self.pos();
+                let index = self.expr()?;
+                self.expect(Tok::Sym("]"), "close the index with `]`")?;
+                item = Expr::new(ExprKind::Index(Box::new(item), Box::new(index)), pos);
+            }
+            self.depth = before;
+            return Ok(item);
         }
         // `-5` is one number, so the smallest Int can be written down.
         if let Tok::Int(n) = self.peek().clone() {
@@ -442,6 +471,24 @@ impl Parser<'_> {
             Tok::Int(n) => ExprKind::Int(n),
             Tok::Decimal(units, places) => ExprKind::Decimal(units, places),
             Tok::Word("round") => self.round()?,
+            Tok::Sym("[") => ExprKind::List(self.list("]")?),
+            Tok::Word("len") => {
+                self.expect(Tok::Sym("("), "write `len(list)`")?;
+                let list = self.expr()?;
+                self.expect(Tok::Sym(")"), "close `len(list)` with `)`")?;
+                ExprKind::Len(Box::new(list))
+            }
+            Tok::Word(word @ ("all" | "any" | "sum")) => {
+                let kind = match word { "all" => Across::All, "any" => Across::Any, _ => Across::Sum };
+                self.expect(Tok::Sym("("), "write it like `all(x in items: x >= 0)`")?;
+                let name = self.name("an item")?;
+                self.expect(Tok::Word("in"), "say which list supplies the items")?;
+                let list = Box::new(self.expr()?);
+                self.expect(Tok::Sym(":"), "put `:` between the list and the item expression")?;
+                let body = Box::new(self.expr()?);
+                self.expect(Tok::Sym(")"), "close the expression with `)`")?;
+                ExprKind::Across { kind, name, list, body }
+            }
             Tok::Word("true") => ExprKind::Bool(true),
             Tok::Word("false") => ExprKind::Bool(false),
             Tok::Word("result") => ExprKind::Result,

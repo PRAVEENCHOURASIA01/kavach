@@ -49,6 +49,11 @@ impl Answers {
 }
 
 pub fn ask(project: &Project, f: &Function) -> Answers {
+    if f.collection_rules || f.calls.iter().any(|name| project.index.get(name).is_some_and(|&i| project.functions[i].collection_rules)) {
+        let unsupported = || Answer::Unknown("this contract uses a collection rule without an SMT translation".into());
+        return Answers { impossible: unsupported(), requires_clear: unsupported(), safe: unsupported(),
+            ensures: f.ensures.iter().map(|_| unsupported()).collect() };
+    }
     let loops = f.has_loops();
     let question = Translation::new(project, f, !loops);
     let mut z3 = Z3::start(&question.setup);
@@ -268,6 +273,32 @@ impl<'a> Translation<'a> {
                 term
             }
             ExprKind::Bool(b) => b.to_string(),
+            ExprKind::List(items) => {
+                let mut list = format!("(as seq.empty {})", sort(&e.ty));
+                for item in items {
+                    let item = self.expr(item, cx, reached, needs);
+                    list = self.define(&e.ty, format!("(seq.++ {list} (seq.unit {item}))"));
+                }
+                list
+            }
+            ExprKind::Len(list) => {
+                let list = self.expr(list, cx, reached, needs);
+                let len = self.define(&Type::Int, format!("(seq.len {list})"));
+                if cx.code { need(needs, fits(&len)); }
+                len
+            }
+            ExprKind::Index(list, index) => {
+                let list = self.expr(list, cx, reached, needs);
+                let index = self.expr(index, cx, reached, needs);
+                need(needs, format!("(and (<= 0 {index}) (< {index} (seq.len {list})))"));
+                format!("(seq.nth {list} {index})")
+            }
+            ExprKind::Append(list, item) => {
+                let list = self.expr(list, cx, reached, needs);
+                let item = self.expr(item, cx, reached, needs);
+                format!("(seq.++ {list} (seq.unit {item}))")
+            }
+            ExprKind::Across { .. } => unreachable!("collection rules use generated testing"),
             ExprKind::Name(name) => cx.vars.iter().find(|(n, ..)| n == name).expect("checked name").2.clone(),
             ExprKind::Result => cx.result.expect("`result` is only used in `ensures`").to_string(),
             ExprKind::Not(a) => format!("(not {})", self.expr(a, cx, reached, needs)),
@@ -374,6 +405,7 @@ fn sort(ty: &Type) -> String {
     match ty {
         Type::Int | Type::Decimal(_) => "Int".into(),
         Type::Bool => "Bool".into(),
+        Type::List(element) => format!("(Seq {})", sort(element)),
     }
 }
 
@@ -484,6 +516,9 @@ impl Process {
         let answer = match reply.as_str() {
             "unsat" => Answer::Holds,
             "sat" if f.params.is_empty() => Answer::Suspect(Vec::new()),
+            "sat" if f.params.iter().any(|p| matches!(p.ty, Type::List(_))) => {
+                Answer::Unknown("Z3 found a possible counterexample containing a list; searching for a concrete input".into())
+            }
             "sat" => {
                 let names: Vec<String> = f.params.iter().map(|p| format!("in_{}", p.name)).collect();
                 let model = self.hear(&format!("(get-value ({}))", names.join(" ")))?;
@@ -525,6 +560,7 @@ fn read_model(text: &str, f: &Function) -> Option<Vec<Value>> {
                 let n: BigInt = word.parse().ok()?;
                 Value::number(if negative { -n } else { n }, p.ty.places().expect("a number"))
             }
+            Type::List(_) => return None,
         });
     }
     words.next().is_none().then_some(input)

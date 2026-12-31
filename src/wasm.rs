@@ -6,10 +6,11 @@
 
 use crate::ast::{self, Arith, Cmp, Expr, ExprKind, Function, LOOP_LIMIT, LoopRange, Pos, Project, Rounding, Stmt, Type};
 use crate::interp::{StopKind, Value, scales};
+use crate::wasm_values::{Lists, MODULE as VALUES};
 use num_traits::ToPrimitive;
 use std::collections::HashMap;
 use wasm_encoder::{
-    BlockType, CodeSection, ConstExpr, ExportKind, ExportSection, FunctionSection, GlobalSection,
+    BlockType, CodeSection, ConstExpr, EntityType, ExportKind, ExportSection, FunctionSection, GlobalSection, ImportSection,
     GlobalType, InstructionSink, Module, TypeSection, ValType,
 };
 
@@ -22,20 +23,25 @@ const LOOP_BUDGET_INDEX: u32 = 2;
 const OVERFLOW: i32 = 1;
 const DIVIDE_BY_ZERO: i32 = 2;
 const LOOP_EXHAUSTED: i32 = 3;
+const OUT_OF_RANGE: i32 = 4;
+
+const LIST_APPEND: u32 = 0;
+const LIST_LEN: u32 = 1;
+const LIST_GET: u32 = 2;
 
 /// The helper functions, in the order they appear in the compiled program.
-const STOP: u32 = 0;
-const ADD: u32 = 1;
-const SUB: u32 = 2;
-const MUL: u32 = 3;
-const DIV: u32 = 4;
-const REM: u32 = 5;
-const NOT_ZERO: u32 = 6;
+const STOP: u32 = 3;
+const ADD: u32 = 4;
+const SUB: u32 = 5;
+const MUL: u32 = 6;
+const DIV: u32 = 7;
+const REM: u32 = 8;
+const NOT_ZERO: u32 = 9;
 /// Then one for each way to round.
-const ROUND_DOWN: u32 = 7;
-const ROUND_HALF_UP: u32 = 8;
-const ROUND_HALF_EVEN: u32 = 9;
-const HELPERS: u32 = 10;
+const ROUND_DOWN: u32 = 10;
+const ROUND_HALF_UP: u32 = 11;
+const ROUND_HALF_EVEN: u32 = 12;
+const HELPERS: u32 = 13;
 
 /// A compiled program. When it stops, it gives a number that stands for a
 /// place in the source, and `places` says which.
@@ -49,6 +55,7 @@ pub struct Binary {
 pub fn compile(project: &Project) -> Binary {
     let functions = &project.functions;
     let mut types = TypeSection::new();
+    let mut imports = ImportSection::new();
     let mut declared = FunctionSection::new();
     let mut exports = ExportSection::new();
     let mut code = CodeSection::new();
@@ -57,6 +64,11 @@ pub fn compile(project: &Project) -> Binary {
     types.ty().function([ValType::I32; 2], []);
     types.ty().function([ValType::I64, ValType::I64, ValType::I32], [ValType::I64]);
     types.ty().function([ValType::I64, ValType::I32], [ValType::I64]);
+    types.ty().function([ValType::I64; 2], [ValType::I64]);
+    types.ty().function([ValType::I64], [ValType::I64]);
+    imports.import(VALUES, "append", EntityType::Function(3));
+    imports.import(VALUES, "len", EntityType::Function(4));
+    imports.import(VALUES, "get", EntityType::Function(3));
     declared.function(0);
     code.function(&stop_helper());
     for helper in [add_helper(), sub_helper(), mul_helper(), div_helper(), rem_helper()] {
@@ -75,7 +87,7 @@ pub fn compile(project: &Project) -> Binary {
     for (i, f) in compiled.into_iter().enumerate() {
         let i = i as u32;
         types.ty().function(f.params.iter().map(|p| wasm_type(&p.ty)), [wasm_type(&f.returns)]);
-        declared.function(3 + i);
+        declared.function(5 + i);
         exports.export(&f.name, ExportKind::Func, HELPERS + i);
         code.function(&function(f, &numbers, &mut places));
     }
@@ -87,13 +99,13 @@ pub fn compile(project: &Project) -> Binary {
     }
 
     let mut module = Module::new();
-    module.section(&types).section(&declared).section(&globals).section(&exports).section(&code);
+    module.section(&types).section(&imports).section(&declared).section(&globals).section(&exports).section(&code);
     Binary { bytes: module.finish(), places }
 }
 
 fn wasm_type(ty: &Type) -> ValType {
     match ty {
-        Type::Int | Type::Decimal(_) => ValType::I64,
+        Type::Int | Type::Decimal(_) | Type::List(_) => ValType::I64,
         Type::Bool => ValType::I32,
     }
 }
@@ -360,6 +372,23 @@ impl Writer<'_> {
             ExprKind::Bool(b) => {
                 self.sink().i32_const(*b as i32);
             }
+            ExprKind::List(items) => {
+                self.sink().i64_const(0);
+                for item in items {
+                    self.list_item(item);
+                    self.sink().call(LIST_APPEND);
+                }
+            }
+            ExprKind::Len(list) => {
+                self.expr(list);
+                self.sink().call(LIST_LEN);
+            }
+            ExprKind::Append(list, item) => {
+                self.expr(list);
+                self.list_item(item);
+                self.sink().call(LIST_APPEND);
+            }
+            ExprKind::Index(list, index) => self.index(list, index, e.pos, &e.ty),
             ExprKind::Name(name) => {
                 let place = self.var(name);
                 self.sink().local_get(place);
@@ -425,7 +454,31 @@ impl Writer<'_> {
                     None => self.sink().unreachable(),
                 };
             }
-            ExprKind::Implies(..) | ExprKind::Result => unreachable!("only allowed in rules"),
+            ExprKind::Implies(..) | ExprKind::Result | ExprKind::Across { .. } => unreachable!("only allowed in rules"),
+        }
+    }
+
+    fn list_item(&mut self, item: &Expr) {
+        self.expr(item);
+        if item.ty == Type::Bool {
+            self.sink().i64_extend_i32_u();
+        }
+    }
+
+    fn index(&mut self, list: &Expr, index: &Expr, pos: Pos, ty: &Type) {
+        let list_slot = self.local(&list.ty);
+        let index_slot = self.local(&Type::Int);
+        self.expr(list);
+        self.sink().local_set(list_slot);
+        self.expr(index);
+        let place = self.places.len() as i32;
+        self.places.push((self.f.name.clone(), pos));
+        self.sink().local_tee(index_slot).i64_const(0).i64_lt_s()
+            .local_get(index_slot).local_get(list_slot).call(LIST_LEN).i64_ge_s().i32_or()
+            .if_(BlockType::Empty).i32_const(OUT_OF_RANGE).i32_const(place).call(STOP).end()
+            .local_get(list_slot).local_get(index_slot).call(LIST_GET);
+        if *ty == Type::Bool {
+            self.sink().i32_wrap_i64();
         }
     }
 
@@ -474,8 +527,8 @@ impl Writer<'_> {
     fn compare(&mut self, op: Cmp, ty: &Type) {
         let mut c = self.sink();
         match (op, ty) {
-            (Cmp::Eq, Type::Int | Type::Decimal(_)) => c.i64_eq(),
-            (Cmp::Ne, Type::Int | Type::Decimal(_)) => c.i64_ne(),
+            (Cmp::Eq, Type::Int | Type::Decimal(_) | Type::List(_)) => c.i64_eq(),
+            (Cmp::Ne, Type::Int | Type::Decimal(_) | Type::List(_)) => c.i64_ne(),
             (Cmp::Lt, Type::Int | Type::Decimal(_)) => c.i64_lt_s(),
             (Cmp::Le, Type::Int | Type::Decimal(_)) => c.i64_le_s(),
             (Cmp::Gt, Type::Int | Type::Decimal(_)) => c.i64_gt_s(),
@@ -513,7 +566,7 @@ impl std::fmt::Display for Ending {
 pub struct Program(Result<Loaded, String>);
 
 struct Loaded {
-    store: wasmi::Store<()>,
+    store: wasmi::Store<Lists>,
     instance: wasmi::Instance,
     places: Vec<(String, Pos)>,
 }
@@ -528,8 +581,10 @@ impl Program {
             let engine = wasmi::Engine::default();
             // This also validates it, so a malformed program never starts.
             let module = wasmi::Module::new(&engine, &binary.bytes)?;
-            let mut store = wasmi::Store::new(&engine, ());
-            let instance = wasmi::Linker::new(&engine).instantiate_and_start(&mut store, &module)?;
+            let mut store = wasmi::Store::new(&engine, Lists::default());
+            let mut linker = wasmi::Linker::new(&engine);
+            Lists::install(&mut linker)?;
+            let instance = linker.instantiate_and_start(&mut store, &module)?;
             Ok::<_, wasmi::Error>(Loaded { store, instance, places: binary.places.clone() })
         };
         Program(load().map_err(|e| format!("the compiled program could not be loaded: {e}")))
@@ -550,13 +605,9 @@ impl Program {
 impl Loaded {
     fn run(&mut self, f: &ast::Function, args: &[Value]) -> Result<Ending, String> {
         let func = self.instance.get_func(&self.store, &f.name).ok_or("the function is missing from the compiled program")?;
-        let args: Vec<wasmi::Val> = args
-            .iter()
-            .map(|v| match v {
-                Value::Int(n) | Value::Decimal(n, _) => Ok(wasmi::Val::I64(n.to_i64().ok_or("an input is too big to store")?)),
-                Value::Bool(b) => Ok(wasmi::Val::I32(*b as i32)),
-            })
-            .collect::<Result<_, &str>>()?;
+        let lists = self.store.data_mut();
+        lists.reset();
+        let args: Vec<_> = args.iter().map(|value| lists.encode(value)).collect::<Result<_, _>>()?;
         self.set(STOP_KIND, 0)?;
         self.set(LOOP_BUDGET, LOOP_LIMIT)?;
         let mut out = [wasmi::Val::I32(0)];
@@ -565,18 +616,14 @@ impl Loaded {
                 OVERFLOW => StopKind::Overflow,
                 DIVIDE_BY_ZERO => StopKind::DivideByZero,
                 LOOP_EXHAUSTED => StopKind::LoopLimit,
+                OUT_OF_RANGE => StopKind::OutOfRange,
                 _ => return Err(format!("the compiled program crashed: {e}")),
             };
             let place = self.get(STOP_PLACE)?;
             let (function, pos) = self.places.get(place as usize).ok_or("the compiled program stopped at an unknown place")?;
             return Ok(Ending::Stopped(kind, function.clone(), *pos));
         }
-        match (&out[0], &f.returns) {
-            (wasmi::Val::I64(n), Type::Decimal(places)) => Ok(Ending::Returned(Value::Decimal((*n).into(), *places))),
-            (wasmi::Val::I64(n), Type::Int) => Ok(Ending::Returned(Value::Int((*n).into()))),
-            (wasmi::Val::I32(b @ (0 | 1)), Type::Bool) => Ok(Ending::Returned(Value::Bool(*b == 1))),
-            (other, ty) => Err(format!("the compiled program returned {other:?}, which is not {ty}")),
-        }
+        self.store.data().decode(&out[0], &f.returns).map(Ending::Returned)
     }
 
     fn global(&self, name: &str) -> Result<wasmi::Global, String> {

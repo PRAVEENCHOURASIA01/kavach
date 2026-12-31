@@ -13,3 +13,4 @@ pub mod saved;
 pub mod solver;
 pub mod types;
 pub mod wasm;
+mod wasm_values;

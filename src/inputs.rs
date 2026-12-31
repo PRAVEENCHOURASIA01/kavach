@@ -29,7 +29,8 @@ impl<'a> Inputs<'a> {
         queue.extend(hints);
         let edges = [0, 1, -1, i64::MAX, i64::MIN, i64::MAX - 1, i64::MIN + 1];
         queue.extend(grid(f, &edges, SMALL));
-        Inputs { f, queue: queue.into_iter(), pool: f.params.iter().filter_map(|p| p.ty.places()).map(|places| (places, interesting(f, places))).collect(), seen: HashSet::new(), random: Random(0x6b61_7661_6368) }
+        let pool = f.params.iter().filter_map(|p| leaf(&p.ty).places()).map(|places| (places, interesting(f, places))).collect();
+        Inputs { f, queue: queue.into_iter(), pool, seen: HashSet::new(), random: Random(0x6b61_7661_6368) }
     }
 
     /// How many different inputs exist, if that is a small number.
@@ -63,6 +64,31 @@ impl<'a> Inputs<'a> {
             }
         }
     }
+
+    fn random_value(&mut self, ty: &Type, so_far: &[Value], depth: usize) -> Value {
+        match ty {
+            Type::Int | Type::Decimal(_) => {
+                let places = ty.places().expect("number");
+                Value::number(self.random_number(places, so_far).into(), places)
+            }
+            Type::Bool => Value::Bool(self.random.below(2) == 1),
+            Type::List(element) => {
+                let length = if depth >= 3 { 0 } else { self.random.below(if depth == 0 { 17 } else { 4 }) };
+                let mut items = Vec::new();
+                for _ in 0..length {
+                    items.push(self.random_value(element, &items, depth + 1));
+                }
+                Value::List(items)
+            }
+        }
+    }
+}
+
+fn leaf(ty: &Type) -> &Type {
+    match ty {
+        Type::List(element) => leaf(element),
+        ty => ty,
+    }
 }
 
 impl Iterator for Inputs<'_> {
@@ -78,10 +104,7 @@ impl Iterator for Inputs<'_> {
         for _ in 0..1000 {
             let mut input = Vec::new();
             for p in &self.f.params {
-                let value = match p.ty.places() {
-                    Some(places) => Value::number(self.random_number(places, &input).into(), places),
-                    None => Value::Bool(self.random.below(2) == 1),
-                };
+                let value = self.random_value(&p.ty, &input, 0);
                 input.push(value);
             }
             if self.seen.insert(input.clone()) {
@@ -99,6 +122,7 @@ pub fn size(input: &[Value]) -> (BigUint, usize, Vec<BigUint>) {
         .map(|v| match v {
             Value::Int(n) | Value::Decimal(n, _) => n.magnitude().clone(),
             Value::Bool(b) => BigUint::from(*b as u8),
+            Value::List(items) => size(items).0 + items.len(),
         })
         .collect();
     let negatives = input.iter().filter(|v| v.units().is_some_and(|n| n.is_negative())).count();
@@ -130,6 +154,18 @@ fn simpler(input: &[Value]) -> Vec<Vec<Value>> {
         match value {
             Value::Bool(true) => out.push(with(&[(i, Value::Bool(false))])),
             Value::Bool(false) => {}
+            Value::List(items) if !items.is_empty() => {
+                out.push(with(&[(i, Value::List(Vec::new()))]));
+                for index in 0..items.len() {
+                    let mut rest = items.clone();
+                    rest.remove(index);
+                    out.push(with(&[(i, Value::List(rest))]));
+                }
+                for candidate in simpler(items) {
+                    out.push(with(&[(i, Value::List(candidate))]));
+                }
+            }
+            Value::List(_) => {}
             Value::Int(n) | Value::Decimal(n, _) => {
                 // The same kind of number, with other units.
                 let like = |v: &Value, units: BigInt| if let Value::Decimal(_, places) = v { Value::Decimal(units, *places) } else { Value::Int(units) };
@@ -173,13 +209,19 @@ fn small_numbers(f: &Function) -> Vec<i64> {
 fn grid(f: &Function, numbers: &[i64], limit: usize) -> Vec<Vec<Value>> {
     let mut rows: Vec<Vec<Value>> = vec![Vec::new()];
     for p in &f.params {
-        let choices: Vec<Value> = match p.ty.places() {
-            Some(places) => numbers.iter().map(|n| Value::number((*n).into(), places)).collect(),
-            None => vec![Value::Bool(false), Value::Bool(true)],
-        };
+        let choices = choices(&p.ty, numbers);
         rows = choices.iter().flat_map(|c| rows.iter().map(move |r| [r.as_slice(), std::slice::from_ref(c)].concat())).take(limit).collect();
     }
     rows
+}
+
+fn choices(ty: &Type, numbers: &[i64]) -> Vec<Value> {
+    match ty {
+        Type::Int | Type::Decimal(_) => numbers.iter().map(|n| Value::number((*n).into(), ty.places().expect("number"))).collect(),
+        Type::Bool => vec![Value::Bool(false), Value::Bool(true)],
+        Type::List(element) => std::iter::once(Value::List(Vec::new()))
+            .chain(choices(element, numbers).into_iter().map(|item| Value::List(vec![item]))).collect(),
+    }
 }
 
 /// Numbers written in the function and its rules, their neighbours, and edges.
@@ -189,9 +231,10 @@ fn interesting(f: &Function, places: u32) -> Vec<i64> {
             ExprKind::Int(n) => out.push((n.clone(), 0)),
             ExprKind::Decimal(n, places) => out.push((n.clone(), *places)),
             ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::Result => {}
-            ExprKind::Call(_, args) => args.iter().for_each(|e| expr(e, out)),
-            ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Round(a, ..) | ExprKind::Widen(a) => expr(a, out),
-            ExprKind::Arith(_, a, b) | ExprKind::And(a, b) | ExprKind::Or(a, b) | ExprKind::Implies(a, b) => {
+            ExprKind::Call(_, args) | ExprKind::List(args) => args.iter().for_each(|e| expr(e, out)),
+            ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Round(a, ..) | ExprKind::Widen(a) | ExprKind::Len(a) => expr(a, out),
+            ExprKind::Arith(_, a, b) | ExprKind::And(a, b) | ExprKind::Or(a, b) | ExprKind::Implies(a, b)
+            | ExprKind::Index(a, b) | ExprKind::Append(a, b) | ExprKind::Across { list: a, body: b, .. } => {
                 expr(a, out);
                 expr(b, out);
             }

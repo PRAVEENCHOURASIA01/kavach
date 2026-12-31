@@ -22,6 +22,7 @@ pub enum Type {
     /// An exact number with this many digits after the point. Never 0, because
     /// a decimal without places is an `Int`.
     Decimal(u32),
+    List(Box<Type>),
 }
 
 /// The most places a stored decimal can have.
@@ -121,6 +122,20 @@ pub enum ExprKind {
     /// The same number with more places. The type checker adds these, and they
     /// are never shown.
     Widen(Box<Expr>),
+    List(Vec<Expr>),
+    Len(Box<Expr>),
+    Index(Box<Expr>, Box<Expr>),
+    Append(Box<Expr>, Box<Expr>),
+    Across { kind: Across, name: String, list: Box<Expr>, body: Box<Expr> },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Across { All, Any, Sum }
+
+impl Across {
+    pub fn word(self) -> &'static str {
+        match self { Self::All => "all", Self::Any => "any", Self::Sum => "sum" }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -200,6 +215,8 @@ pub struct Function {
     /// The function without code that keeps this one from running, if any.
     /// That can be this one, or one it needs. Filled in by the type checker.
     pub missing_code: Option<String>,
+    /// Whether the contract uses a collection rule without an SMT translation.
+    pub collection_rules: bool,
 }
 
 /// Everything in a folder.
@@ -270,6 +287,7 @@ impl fmt::Display for Type {
             Type::Int => "Int",
             Type::Bool => "Bool",
             Type::Decimal(places) => return write!(f, "Decimal({places})"),
+            Type::List(element) => return write!(f, "List({element})"),
         })
     }
 }
@@ -323,7 +341,8 @@ impl Expr {
             ExprKind::Neg(_) => 8,
             ExprKind::Int(n) | ExprKind::Decimal(n, _) if n.is_negative() => 8,
             ExprKind::Widen(a) => a.strength(),
-            _ => 9,
+            ExprKind::Index(..) => 9,
+            _ => 10,
         }
     }
 
@@ -382,6 +401,21 @@ impl Expr {
                 }
                 f.write_str(")")
             }
+            ExprKind::List(items) => {
+                f.write_str("[")?;
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 { f.write_str(", ")?; }
+                    item.print(f, 0)?;
+                }
+                f.write_str("]")
+            }
+            ExprKind::Len(list) => write!(f, "len({list})"),
+            ExprKind::Index(list, index) => {
+                list.print(f, 9)?;
+                write!(f, "[{index}]")
+            }
+            ExprKind::Append(list, value) => write!(f, "push({list}, {value})"),
+            ExprKind::Across { kind, name, list, body } => write!(f, "{}({name} in {list}: {body})", kind.word()),
         }
     }
 }

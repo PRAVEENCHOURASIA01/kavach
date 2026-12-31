@@ -1,0 +1,16 @@
+fn split_payment(total: Decimal(2), parts: Int) -> List(Decimal(2))
+  requires 0 <= total <= 1000000.00
+  requires 1 <= parts <= 120
+  ensures "one payment per part": len(result) == parts
+  ensures "payments add up to the invoice total": sum(payment in result: payment) == total
+  ensures "each payment is the base or one cent higher": all(payment in result: payment == round(total / parts, 2, down) or payment == round(total / parts, 2, down) + 0.01)
+{
+  let base = round(total / parts, 2, half_up)
+  var payments: List(Decimal(2)) = []
+  for i in 0..parts
+    invariant len(payments) == i
+  {
+    push(payments, base)
+  }
+  return payments
+}

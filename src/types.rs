@@ -29,10 +29,12 @@ pub fn check(project: &mut Project) -> Vec<Problem> {
             functions: &functions,
             vars: Vec::new(),
             calls: Vec::new(),
+            collection_rules: false,
             problems: &mut problems,
             place: Place::Code,
         };
         c.function(f);
+        f.collection_rules = c.collection_rules;
         f.calls = c.calls;
     }
     if problems.is_empty() {
@@ -125,6 +127,7 @@ struct Checker<'a> {
     functions: &'a HashMap<String, Signature>,
     vars: Vec<Var>,
     calls: Vec<String>,
+    collection_rules: bool,
     problems: &'a mut Vec<Problem>,
     place: Place,
 }
@@ -149,6 +152,7 @@ pub fn check_value(value: &mut Expr, ty: &Type) -> Result<(), Problem> {
         functions: &functions,
         vars: Vec::new(),
         calls: Vec::new(),
+        collection_rules: false,
         problems: &mut problems,
         place: Place::Requires,
     };
@@ -284,6 +288,14 @@ impl Checker<'_> {
     }
 
     fn expect(&mut self, e: &mut Expr, wanted: &Type, why: &str) -> Checked {
+        if let (Type::List(element), ExprKind::List(items)) = (wanted, &mut e.kind) {
+            let mut ok = true;
+            for item in items {
+                ok &= self.expect(item, element, why).is_some();
+            }
+            e.ty = wanted.clone();
+            return ok.then(|| wanted.clone());
+        }
         let found = self.expr(e)?;
         self.convert(e, &found, wanted, why)
     }
@@ -322,6 +334,16 @@ impl Checker<'_> {
         Some(ty)
     }
 
+    fn list_element(&mut self, e: &mut Expr, why: &str) -> Checked {
+        match self.expr(e)? {
+            Type::List(element) => Some(*element),
+            found => {
+                self.report(e.pos, format!("{why}, but `{e}` is {found}"), "use a list here");
+                None
+            }
+        }
+    }
+
     fn type_of(&mut self, e: &mut Expr) -> Checked {
         let (pos, shown) = (e.pos, e.to_string());
         match &mut e.kind {
@@ -341,6 +363,44 @@ impl Checker<'_> {
                 Some(Type::Decimal(*places))
             }
             ExprKind::Widen(_) => unreachable!("only the type checker adds these"),
+            ExprKind::List(items) => {
+                let Some((first, rest)) = items.split_first_mut() else {
+                    self.report(pos, "The type of an empty list is unclear", "give the list a type, like `var items: List(Int) = []`");
+                    return None;
+                };
+                let ty = self.expr(first)?;
+                let mut ok = true;
+                for item in rest {
+                    ok &= self.expect(item, &ty, "All list items must have the same type").is_some();
+                }
+                ok.then(|| Type::List(Box::new(ty)))
+            }
+            ExprKind::Len(list) => self.list_element(list, "`len` needs a list").map(|_| Type::Int),
+            ExprKind::Index(list, index) => {
+                let element = self.list_element(list, "Indexing needs a list");
+                self.expect(index, &Type::Int, "A list index must be an Int")?;
+                element
+            }
+            ExprKind::Append(list, item) => {
+                let element = self.list_element(list, "`push` needs a list variable")?;
+                self.expect(item, &element, "The new item must fit the list")?;
+                Some(Type::List(Box::new(element)))
+            }
+            ExprKind::Across { kind, name, list, body } => {
+                if self.place == Place::Code {
+                    self.report(pos, format!("`{}` is only for rules", kind.word()), "use a loop in the function body");
+                    return None;
+                }
+                self.collection_rules |= self.place != Place::Invariant;
+                let element = self.list_element(list, "This rule needs a list")?;
+                self.declare(Var { name: name.clone(), ty: element, mutable: false, param: false }, pos);
+                let ty = match kind {
+                    Across::All | Across::Any => self.expect(body, &Type::Bool, "This rule needs a true or false condition"),
+                    Across::Sum => self.number(body, "`sum` needs numbers").map(Type::number),
+                };
+                self.vars.pop();
+                ty
+            }
             ExprKind::Round(value, places, _) => {
                 // A division straight inside `round` is exact until it is rounded.
                 if let ExprKind::Arith(Arith::Div, a, b) = &mut value.kind {
@@ -415,8 +475,8 @@ impl Checker<'_> {
                 for (op, right) in rest {
                     let equality = matches!(op, Cmp::Eq | Cmp::Ne);
                     ok &= match &ty {
-                        Some(Type::Bool) if !equality => {
-                            self.report(pos, format!("`{op}` needs numbers, but `{first}` is Bool"), "use `==` or `!=` to compare true and false");
+                        Some(ty) if !equality => {
+                            self.report(pos, format!("`{op}` needs numbers, but `{first}` is {ty}"), "use `==` or `!=` to compare these values");
                             false
                         }
                         Some(ty) => self.expect(right, ty, &format!("Both sides of `{op}` must have the same type, and the other side is {ty}")).is_some(),

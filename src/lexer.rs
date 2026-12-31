@@ -18,19 +18,19 @@ pub enum Tok {
 
 const WORDS: &[&str] = &[
     "fn", "requires", "ensures", "let", "var", "if", "else", "return", "and", "or", "not",
-    "implies", "true", "false", "result", "round", "for", "in", "while", "invariant",
+    "implies", "true", "false", "result", "round", "for", "in", "while", "invariant", "all", "any",
+    "sum", "len", "push",
 ];
 
 /// Part of the language plan, but not in this version yet.
 const LATER: &[&str] = &[
-    "struct", "enum", "match", "decreases", "all", "any", "sum",
-    "len", "push", "Text", "List",
+    "struct", "enum", "match", "decreases", "Text",
 ];
 
 // Longest first, so `<=` is not read as `<` then `=`.
 const SYMBOLS: &[&str] = &[
     "->", "..", "==", "!=", "<=", ">=", "<", ">", "=", "+", "-", "*", "/", "%", "(", ")", "{", "}", ",",
-    ":",
+    ":", "[", "]",
 ];
 
 /// Habits from other languages, and what to write instead.
@@ -177,8 +177,8 @@ fn join_lines(tokens: Vec<(Tok, Pos)>) -> Vec<(Tok, Pos)> {
     let mut brackets = 0i32;
     for (k, (tok, pos)) in tokens.iter().enumerate() {
         match tok {
-            Tok::Sym("(") => brackets += 1,
-            Tok::Sym(")") => brackets -= 1,
+            Tok::Sym("(" | "[") => brackets += 1,
+            Tok::Sym(")" | "]") => brackets -= 1,
             // A block always starts fresh, so a missing `)` cannot swallow the rest of the file.
             Tok::Sym("{" | "}") => brackets = 0,
             _ => {}
