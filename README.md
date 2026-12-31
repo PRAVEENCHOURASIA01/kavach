@@ -56,6 +56,15 @@ Check again. Every rule is now `proved`.
 **4. Try to cheat.** Change `result >= 0` to `result >= -5` and check again. Kavach shows the change
 and refuses to pass until a person approves it.
 
+**5. Run it.** `run` compiles the function to WebAssembly and runs it, but
+it does not check the rules. It only refuses inputs that `requires` rules out.
+
+```bash
+kavach run examples/ship ship 5 3 1
+```
+
+This wants 5 items, has 3, and keeps 1 back, so it prints `2`.
+
 ## What the results mean
 
 | Result | Meaning |
@@ -68,7 +77,12 @@ and refuses to pass until a person approves it.
 Every function also has a built-in rule: it never stops with an error, such as a number too big for
 `Int` or a division by zero.
 
-`check` passes only if every function is proved or tested **and** its contract is approved.
+The last line for each function is about the **compiled program**. Kavach runs the same allowed inputs
+through the interpreter and the compiled program, and fails if they ever differ. This is always
+*tested*, never proved, even when the function itself is marked proved.
+
+`check` passes only if every function is proved or tested, its compiled program matches, **and** its
+contract is approved.
 
 ## What Kavach does not guarantee
 
@@ -76,6 +90,8 @@ Every function also has a built-in rule: it never stops with an error, such as a
   for weak rules yet.
 - **That Kavach is right.** A result relies on Z3, on Kavach's translation to Z3, on its interpreter
   and on the signing library.
+- **That the compiled program is always right.** It also relies on Kavach's compiler and on `wasmi`,
+  which runs it. They are compared on up to 10,000 inputs per function, not on all of them.
 - **Protection from a hostile program running as you.** It could record your passphrase, or replace
   both key files in `~/.config/kavach`. Kavach shows a short code for your approval key, so check
   that it stays the same.
@@ -91,4 +107,5 @@ This also needs Python 3, which drives the passphrase prompt.
 ```
 
 The tests include 400 random programs that must behave the same when run and when translated for
-Z3, attempts to forge an approval, and a missing, crashing or faulty Z3.
+Z3, 100,000 runs of random programs that must match once compiled, deliberately wrong compiled
+programs that `check` must catch, attempts to forge an approval, and a missing or faulty Z3.

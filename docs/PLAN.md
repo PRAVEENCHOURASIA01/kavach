@@ -1,7 +1,7 @@
 # Kavach plan
 
 Status: approved on 2026-12-31, with stop-on-overflow and a passphrase for `approve`.
-Step 1 of [the order of work](#7-order-of-work) is built. The [README](../README.md) says what works today.
+Steps 1 and 2 of [the order of work](#7-order-of-work) are built. The [README](../README.md) says what works today.
 
 ## 1. The language in three programs
 
@@ -175,7 +175,7 @@ compiler, `wasmi`, the signing library, and your passphrase staying secret.
 Each step ends with passing tests and a working tool.
 
 1. **Done. Thin version:** integers, `if`, one function, Z3, `check`, `approve`, one failure, one repair.
-2. WebAssembly, `run`, and comparing compiled results.
+2. **Done.** WebAssembly, `run`, and comparing compiled results.
 3. Functions that call functions, saved results, attempt limit.
 4. Decimals and rounding.
 5. Loops and lists, then the `split_payment` demo.
