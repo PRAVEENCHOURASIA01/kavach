@@ -5,6 +5,7 @@
 
 use num_bigint::BigInt;
 use num_traits::Signed;
+use std::collections::HashMap;
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -13,8 +14,9 @@ pub struct Pos {
     pub col: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Type {
+    #[default]
     Int,
     Bool,
 }
@@ -42,6 +44,14 @@ pub enum Cmp {
 pub struct Expr {
     pub kind: ExprKind,
     pub pos: Pos,
+    /// Filled in by the type checker.
+    pub ty: Type,
+}
+
+impl Expr {
+    pub fn new(kind: ExprKind, pos: Pos) -> Expr {
+        Expr { kind, pos, ty: Type::default() }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -59,6 +69,7 @@ pub enum ExprKind {
     And(Box<Expr>, Box<Expr>),
     Or(Box<Expr>, Box<Expr>),
     Implies(Box<Expr>, Box<Expr>),
+    Call(String, Vec<Expr>),
 }
 
 #[derive(Clone, Debug)]
@@ -67,6 +78,14 @@ pub enum Stmt {
     Assign { name: String, value: Expr, pos: Pos },
     If { cond: Expr, then: Vec<Stmt>, otherwise: Option<Vec<Stmt>>, pos: Pos },
     Return { value: Expr, pos: Pos },
+}
+
+impl Stmt {
+    pub fn pos(&self) -> Pos {
+        match self {
+            Stmt::Declare { pos, .. } | Stmt::Assign { pos, .. } | Stmt::If { pos, .. } | Stmt::Return { pos, .. } => *pos,
+        }
+    }
 }
 
 /// One `requires` or `ensures` line.
@@ -94,6 +113,28 @@ pub struct Function {
     pub body: Option<Vec<Stmt>>,
     pub file: String,
     pub pos: Pos,
+    /// The whole function without layout or comments, to tell if it changed.
+    pub source: String,
+    /// The functions it calls directly. Filled in by the type checker.
+    pub calls: Vec<String>,
+    /// The function without code that keeps this one from running, if any.
+    /// That can be this one, or one it needs. Filled in by the type checker.
+    pub missing_code: Option<String>,
+}
+
+/// Everything in a folder.
+#[derive(Clone, Debug, Default)]
+pub struct Project {
+    /// After type checking, every function comes after the ones it calls.
+    pub functions: Vec<Function>,
+    /// Where each function is in the list. Filled in by the type checker.
+    pub index: HashMap<String, usize>,
+}
+
+impl Project {
+    pub fn get(&self, name: &str) -> &Function {
+        &self.functions[self.index[name]]
+    }
 }
 
 impl Function {
@@ -218,6 +259,14 @@ impl Expr {
             ExprKind::And(a, b) => infix(f, a, "and", b, 3, 4),
             ExprKind::Or(a, b) => infix(f, a, "or", b, 2, 3),
             ExprKind::Implies(a, b) => infix(f, a, "implies", b, 2, 1),
+            ExprKind::Call(name, args) => {
+                write!(f, "{name}(")?;
+                for (i, arg) in args.iter().enumerate() {
+                    f.write_str(if i > 0 { ", " } else { "" })?;
+                    arg.print(f, 0)?;
+                }
+                f.write_str(")")
+            }
         }
     }
 }

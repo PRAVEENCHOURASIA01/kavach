@@ -4,9 +4,10 @@
 //! through small helper functions that check first. When something goes wrong,
 //! the program writes down what and where, and then stops.
 
-use crate::ast::{self, Arith, Cmp, Expr, ExprKind, Function, Pos, Stmt, Type};
+use crate::ast::{self, Arith, Cmp, Expr, ExprKind, Function, Pos, Project, Stmt, Type};
 use crate::interp::{StopKind, Value};
 use num_traits::ToPrimitive;
+use std::collections::HashMap;
 use wasm_encoder::{
     BlockType, CodeSection, ConstExpr, ExportKind, ExportSection, FunctionSection, GlobalSection,
     GlobalType, InstructionSink, Module, TypeSection, ValType,
@@ -14,8 +15,7 @@ use wasm_encoder::{
 
 /// A name in Kavach cannot contain a dot, so these cannot clash with one.
 const STOP_KIND: &str = "kavach.stop_kind";
-const STOP_LINE: &str = "kavach.stop_line";
-const STOP_COL: &str = "kavach.stop_col";
+const STOP_PLACE: &str = "kavach.stop_place";
 
 const OVERFLOW: i32 = 1;
 const DIVIDE_BY_ZERO: i32 = 2;
@@ -29,42 +29,54 @@ const DIV: u32 = 4;
 const REM: u32 = 5;
 const HELPERS: u32 = 6;
 
+/// A compiled program. When it stops, it gives a number that stands for a
+/// place in the source, and `places` says which.
+#[derive(Clone)]
+pub struct Binary {
+    pub bytes: Vec<u8>,
+    pub places: Vec<(String, Pos)>,
+}
+
 /// Compile every function that has code.
-pub fn compile(functions: &[Function]) -> Vec<u8> {
+pub fn compile(project: &Project) -> Binary {
+    let functions = &project.functions;
     let mut types = TypeSection::new();
     let mut declared = FunctionSection::new();
     let mut exports = ExportSection::new();
     let mut code = CodeSection::new();
 
     // Types 0 and 1 are shared by the helpers; each user function has its own.
-    types.ty().function([ValType::I32; 3], []);
-    types.ty().function([ValType::I64, ValType::I64, ValType::I32, ValType::I32], [ValType::I64]);
+    types.ty().function([ValType::I32; 2], []);
+    types.ty().function([ValType::I64, ValType::I64, ValType::I32], [ValType::I64]);
     declared.function(0);
     code.function(&stop_helper());
     for helper in [add_helper(), sub_helper(), mul_helper(), div_helper(), rem_helper()] {
         declared.function(1);
         code.function(&helper);
     }
-    for (i, f) in functions.iter().filter(|f| f.body.is_some()).enumerate() {
+    let compiled: Vec<&Function> = functions.iter().filter(|f| f.body.is_some()).collect();
+    let numbers = compiled.iter().enumerate().map(|(i, f)| (f.name.as_str(), HELPERS + i as u32)).collect();
+    let mut places = Vec::new();
+    for (i, f) in compiled.into_iter().enumerate() {
         let i = i as u32;
-        types.ty().function(f.params.iter().map(|p| wasm_type(p.ty)), [wasm_type(f.returns)]);
+        types.ty().function(f.params.iter().map(|p| wasm_type(&p.ty)), [wasm_type(&f.returns)]);
         declared.function(2 + i);
         exports.export(&f.name, ExportKind::Func, HELPERS + i);
-        code.function(&function(f));
+        code.function(&function(f, &numbers, &mut places));
     }
 
     let mut globals = GlobalSection::new();
-    for (i, name) in [STOP_KIND, STOP_LINE, STOP_COL].into_iter().enumerate() {
+    for (i, name) in [STOP_KIND, STOP_PLACE].into_iter().enumerate() {
         globals.global(GlobalType { val_type: ValType::I32, mutable: true, shared: false }, &ConstExpr::i32_const(0));
         exports.export(name, ExportKind::Global, i as u32);
     }
 
     let mut module = Module::new();
     module.section(&types).section(&declared).section(&globals).section(&exports).section(&code);
-    module.finish()
+    Binary { bytes: module.finish(), places }
 }
 
-fn wasm_type(ty: Type) -> ValType {
+fn wasm_type(ty: &Type) -> ValType {
     match ty {
         Type::Int => ValType::I64,
         Type::Bool => ValType::I32,
@@ -73,25 +85,26 @@ fn wasm_type(ty: Type) -> ValType {
 
 // -------------------------------------------------------------------- helpers
 
-/// stop(kind, line, col): write down what happened, then stop.
+/// stop(kind, place): write down what happened, then stop.
 fn stop_helper() -> wasm_encoder::Function {
     let mut f = wasm_encoder::Function::new([]);
     let mut c = f.instructions();
-    for i in 0..3 {
+    for i in 0..2 {
         c.local_get(i).global_set(i);
     }
     c.unreachable().end();
     f
 }
 
-// The others take (a, b, line, col) and return the exact answer or stop.
+// The others take (a, b, place) and return the exact answer or stop.
 const A: u32 = 0;
 const B: u32 = 1;
-const ANSWER: u32 = 4;
+const PLACE: u32 = 2;
+const ANSWER: u32 = 3;
 
 /// If the condition on the stack is true, stop.
 fn stop_if(c: &mut InstructionSink, kind: i32) {
-    c.if_(BlockType::Empty).i32_const(kind).local_get(2).local_get(3).call(STOP).end();
+    c.if_(BlockType::Empty).i32_const(kind).local_get(PLACE).call(STOP).end();
 }
 
 /// Adding overflows exactly when both numbers have the opposite sign of the answer.
@@ -127,7 +140,7 @@ fn mul_helper() -> wasm_encoder::Function {
     let mut c = f.instructions();
     c.local_get(A).i64_eqz().if_(BlockType::Empty).i64_const(0).return_().end();
     c.local_get(A).i64_const(-1).i64_eq().if_(BlockType::Empty);
-    c.i64_const(0).local_get(B).local_get(2).local_get(3).call(SUB).return_().end();
+    c.i64_const(0).local_get(B).local_get(PLACE).call(SUB).return_().end();
     c.local_get(A).local_get(B).i64_mul().local_tee(ANSWER);
     c.local_get(A).i64_div_s().local_get(B).i64_ne();
     stop_if(&mut c, OVERFLOW);
@@ -158,10 +171,10 @@ fn rem_helper() -> wasm_encoder::Function {
 
 // ------------------------------------------------------------------ functions
 
-fn function(f: &Function) -> wasm_encoder::Function {
-    let mut writer = Writer { code: Vec::new(), vars: Vec::new(), locals: Vec::new(), params: f.params.len() as u32 };
+fn function(f: &Function, numbers: &HashMap<&str, u32>, places: &mut Vec<(String, Pos)>) -> wasm_encoder::Function {
+    let mut writer = Writer { f, numbers, places, code: Vec::new(), vars: Vec::new(), locals: Vec::new(), params: f.params.len() as u32 };
     for (i, p) in f.params.iter().enumerate() {
-        writer.vars.push((p.name.clone(), p.ty, i as u32));
+        writer.vars.push((p.name.clone(), p.ty.clone(), i as u32));
     }
     writer.block(f.body.as_ref().expect("only functions with code are compiled"));
     // Every path has returned by now, but WebAssembly wants to be told.
@@ -171,7 +184,11 @@ fn function(f: &Function) -> wasm_encoder::Function {
     out
 }
 
-struct Writer {
+struct Writer<'a> {
+    f: &'a Function,
+    /// The number of every compiled function, for calls.
+    numbers: &'a HashMap<&'a str, u32>,
+    places: &'a mut Vec<(String, Pos)>,
     code: Vec<u8>,
     /// The variables in view: name, type and place.
     vars: Vec<(String, Type, u32)>,
@@ -179,19 +196,18 @@ struct Writer {
     params: u32,
 }
 
-impl Writer {
+impl Writer<'_> {
     fn sink(&mut self) -> InstructionSink<'_> {
         InstructionSink::new(&mut self.code)
     }
 
-    fn local(&mut self, ty: Type) -> u32 {
+    fn local(&mut self, ty: &Type) -> u32 {
         self.locals.push(wasm_type(ty));
         self.params + self.locals.len() as u32 - 1
     }
 
-    fn var(&self, name: &str) -> (Type, u32) {
-        let (_, ty, place) = self.vars.iter().find(|(n, ..)| n == name).expect("checked name");
-        (*ty, *place)
+    fn var(&self, name: &str) -> u32 {
+        self.vars.iter().find(|(n, ..)| n == name).expect("checked name").2
     }
 
     fn block(&mut self, stmts: &[Stmt]) {
@@ -199,14 +215,14 @@ impl Writer {
         for stmt in stmts {
             match stmt {
                 Stmt::Declare { name, value, .. } => {
-                    let ty = self.expr(value);
-                    let place = self.local(ty);
+                    self.expr(value);
+                    let place = self.local(&value.ty);
                     self.sink().local_set(place);
-                    self.vars.push((name.clone(), ty, place));
+                    self.vars.push((name.clone(), value.ty.clone(), place));
                 }
                 Stmt::Assign { name, value, .. } => {
                     self.expr(value);
-                    let (_, place) = self.var(name);
+                    let place = self.var(name);
                     self.sink().local_set(place);
                 }
                 Stmt::If { cond, then, otherwise, .. } => {
@@ -228,21 +244,18 @@ impl Writer {
         self.vars.truncate(outer);
     }
 
-    /// Write code that leaves the value on the stack, and return its type.
-    fn expr(&mut self, e: &Expr) -> Type {
+    /// Write code that leaves the value on the stack.
+    fn expr(&mut self, e: &Expr) {
         match &e.kind {
             ExprKind::Int(n) => {
                 self.sink().i64_const(n.to_i64().expect("the type checker made sure it fits"));
-                Type::Int
             }
             ExprKind::Bool(b) => {
                 self.sink().i32_const(*b as i32);
-                Type::Bool
             }
             ExprKind::Name(name) => {
-                let (ty, place) = self.var(name);
+                let place = self.var(name);
                 self.sink().local_get(place);
-                ty
             }
             ExprKind::Neg(a) => {
                 self.sink().i64_const(0);
@@ -252,7 +265,6 @@ impl Writer {
             ExprKind::Not(a) => {
                 self.expr(a);
                 self.sink().i32_eqz();
-                Type::Bool
             }
             ExprKind::Arith(op, a, b) => {
                 self.expr(a);
@@ -267,7 +279,8 @@ impl Writer {
                 self.helper(helper, e.pos)
             }
             ExprKind::Compare(first, rest) => {
-                let ty = self.expr(first);
+                self.expr(first);
+                let ty = &first.ty;
                 for (i, (op, right)) in rest.iter().enumerate() {
                     self.expr(right);
                     // A value in the middle of a chain is needed twice.
@@ -283,32 +296,39 @@ impl Writer {
                         self.sink().local_get(place);
                     }
                 }
-                Type::Bool
             }
             ExprKind::And(a, b) => {
                 self.expr(a);
                 self.sink().if_(BlockType::Result(ValType::I32));
                 self.expr(b);
                 self.sink().else_().i32_const(0).end();
-                Type::Bool
             }
             ExprKind::Or(a, b) => {
                 self.expr(a);
                 self.sink().if_(BlockType::Result(ValType::I32)).i32_const(1).else_();
                 self.expr(b);
                 self.sink().end();
-                Type::Bool
+            }
+            ExprKind::Call(name, args) => {
+                args.iter().for_each(|a| self.expr(a));
+                let number = self.numbers.get(name.as_str()).copied();
+                match number {
+                    Some(number) => self.sink().call(number),
+                    // It has no code yet. `check` and `run` refuse before this is reached.
+                    None => self.sink().unreachable(),
+                };
             }
             ExprKind::Implies(..) | ExprKind::Result => unreachable!("only allowed in rules"),
         }
     }
 
-    fn helper(&mut self, helper: u32, pos: Pos) -> Type {
-        self.sink().i32_const(pos.line as i32).i32_const(pos.col as i32).call(helper);
-        Type::Int
+    fn helper(&mut self, helper: u32, pos: Pos) {
+        self.places.push((self.f.name.clone(), pos));
+        let place = self.places.len() as i32 - 1;
+        self.sink().i32_const(place).call(helper);
     }
 
-    fn compare(&mut self, op: Cmp, ty: Type) {
+    fn compare(&mut self, op: Cmp, ty: &Type) {
         let mut c = self.sink();
         match (op, ty) {
             (Cmp::Eq, Type::Int) => c.i64_eq(),
@@ -330,7 +350,8 @@ impl Writer {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ending {
     Returned(Value),
-    Stopped(StopKind, Pos),
+    /// Why it stopped, and the function and position where it did.
+    Stopped(StopKind, String, Pos),
     /// Something that a correct compiler never causes.
     Broken(String),
 }
@@ -339,7 +360,7 @@ impl std::fmt::Display for Ending {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Ending::Returned(value) => write!(f, "returns {value}"),
-            Ending::Stopped(kind, pos) => write!(f, "stops at line {}: {kind}", pos.line),
+            Ending::Stopped(kind, function, pos) => write!(f, "stops at line {} in `{function}`: {kind}", pos.line),
             Ending::Broken(why) => f.write_str(why),
         }
     }
@@ -351,21 +372,22 @@ pub struct Program(Result<Loaded, String>);
 struct Loaded {
     store: wasmi::Store<()>,
     instance: wasmi::Instance,
+    places: Vec<(String, Pos)>,
 }
 
 impl Program {
-    pub fn new(functions: &[ast::Function]) -> Program {
-        Program::load(&compile(functions))
+    pub fn new(project: &Project) -> Program {
+        Program::load(&compile(project))
     }
 
-    pub fn load(bytes: &[u8]) -> Program {
+    pub fn load(binary: &Binary) -> Program {
         let load = || {
             let engine = wasmi::Engine::default();
             // This also validates it, so a malformed program never starts.
-            let module = wasmi::Module::new(&engine, bytes)?;
+            let module = wasmi::Module::new(&engine, &binary.bytes)?;
             let mut store = wasmi::Store::new(&engine, ());
             let instance = wasmi::Linker::new(&engine).instantiate_and_start(&mut store, &module)?;
-            Ok::<_, wasmi::Error>(Loaded { store, instance })
+            Ok::<_, wasmi::Error>(Loaded { store, instance, places: binary.places.clone() })
         };
         Program(load().map_err(|e| format!("the compiled program could not be loaded: {e}")))
     }
@@ -400,10 +422,11 @@ impl Loaded {
                 DIVIDE_BY_ZERO => StopKind::DivideByZero,
                 _ => return Err(format!("the compiled program crashed: {e}")),
             };
-            let pos = Pos { line: self.get(STOP_LINE)? as u32, col: self.get(STOP_COL)? as u32 };
-            return Ok(Ending::Stopped(kind, pos));
+            let place = self.get(STOP_PLACE)?;
+            let (function, pos) = self.places.get(place as usize).ok_or("the compiled program stopped at an unknown place")?;
+            return Ok(Ending::Stopped(kind, function.clone(), *pos));
         }
-        match (&out[0], f.returns) {
+        match (&out[0], &f.returns) {
             (wasmi::Val::I64(n), Type::Int) => Ok(Ending::Returned(Value::Int((*n).into()))),
             (wasmi::Val::I32(b @ (0 | 1)), Type::Bool) => Ok(Ending::Returned(Value::Bool(*b == 1))),
             (other, ty) => Err(format!("the compiled program returned {other:?}, which is not {ty}")),

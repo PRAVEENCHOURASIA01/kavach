@@ -5,8 +5,13 @@
 mod common;
 use common::random::Writer;
 use common::*;
-use kavach::interp::{Value, run};
-use kavach::solver::{self, Answer};
+use kavach::interp::Value;
+use kavach::solver::{self, Answer, Answers};
+
+fn ask(source: &str) -> Answers {
+    let f = function(source);
+    solver::ask(&f.project, &f)
+}
 
 #[test]
 fn translated_programs_do_the_same_as_the_real_ones() {
@@ -18,12 +23,12 @@ fn translated_programs_do_the_same_as_the_real_ones() {
         let with = |rules: &str| {
             format!("fn f(a: Int, b: Int, flag: Bool) -> Int\n  requires a == {a} and b == {b} and flag == {flag}\n{rules}{body}")
         };
-        match run(&function(&with("")), &[int(a), int(b), Value::Bool(flag)]) {
+        match function(&with("")).run(&[int(a), int(b), Value::Bool(flag)]) {
             Ok(r) => {
                 returned += 1;
                 let Value::Int(n) = r.value else { unreachable!() };
                 let source = with(&format!("  ensures result == {n}\n  ensures result != {n}\n"));
-                let answers = solver::ask(&function(&source));
+                let answers = ask(&source);
                 assert_eq!(answers.safe, Answer::Holds, "{source}");
                 assert_eq!(answers.ensures[0], Answer::Holds, "{source}");
                 assert!(matches!(answers.ensures[1], Answer::Suspect(_)), "{:?}\n{source}", answers.ensures[1]);
@@ -31,7 +36,7 @@ fn translated_programs_do_the_same_as_the_real_ones() {
             Err(stop) => {
                 stopped += 1;
                 let source = with("");
-                assert!(matches!(solver::ask(&function(&source)).safe, Answer::Suspect(_)), "{stop:?}\n{source}");
+                assert!(matches!(ask(&source).safe, Answer::Suspect(_)), "{stop:?}\n{source}");
             }
         }
     }

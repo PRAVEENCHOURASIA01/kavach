@@ -7,15 +7,16 @@ use crate::lexer::{Tok, lex};
 /// input gets an error message instead of crashing Kavach.
 const MAX_DEPTH: u32 = 100;
 
-pub fn parse(file: &str, source: &str) -> Result<Vec<Function>, Problem> {
+/// Read one file and add what it defines to the project.
+pub fn parse(file: &str, source: &str, project: &mut Project) -> Result<(), Problem> {
     let mut p = Parser { file, tokens: lex(file, source)?, at: 0, depth: 0 };
-    let mut functions = Vec::new();
     p.skip_newlines();
     while *p.peek() != Tok::End {
-        functions.push(p.function()?);
+        let function = p.function()?;
+        project.functions.push(function);
         p.skip_newlines();
     }
-    Ok(functions)
+    Ok(())
 }
 
 struct Parser<'a> {
@@ -114,7 +115,7 @@ impl Parser<'_> {
     }
 
     fn function(&mut self) -> Parsed<Function> {
-        let pos = self.pos();
+        let (pos, start) = (self.pos(), self.at);
         if !self.accept(Tok::Word("fn")) {
             let found = describe(self.peek());
             return self.problem(pos, format!("Expected a function but found {found}"), "a file contains functions only, and each one starts with `fn`");
@@ -148,7 +149,8 @@ impl Parser<'_> {
                 _ => break None,
             }
         };
-        Ok(Function { name, params, returns, requires, ensures, body, file: self.file.to_string(), pos })
+        let source: Vec<String> = self.tokens[start..self.at].iter().map(|(t, _)| describe(t)).collect();
+        Ok(Function { name, params, returns, requires, ensures, body, file: self.file.to_string(), pos, source: source.join(" "), calls: Vec::new(), missing_code: None })
     }
 
     fn rule(&mut self) -> Parsed<Rule> {
@@ -219,6 +221,9 @@ impl Parser<'_> {
             Tok::Word("if") => self.if_stmt(),
             Tok::Name(name) => {
                 self.next();
+                if *self.peek() == Tok::Sym("(") {
+                    return self.problem(pos, format!("The result of `{name}(...)` is not used"), format!("give it a name, like `let x = {name}(...)`, or remove this line"));
+                }
                 self.expect(Tok::Sym("="), "a statement starts with `let`, `var`, `if`, `return` or `name = value`")?;
                 Ok(Stmt::Assign { name, value: self.expr()?, pos })
             }
@@ -254,7 +259,7 @@ impl Parser<'_> {
             let pos = self.pos();
             self.next();
             let right = self.expr()?;
-            Expr { kind: ExprKind::Implies(Box::new(left), Box::new(right)), pos }
+            Expr::new(ExprKind::Implies(Box::new(left), Box::new(right)), pos)
         } else {
             left
         };
@@ -276,7 +281,7 @@ impl Parser<'_> {
             let pos = self.pos();
             self.next();
             let right = operand(self)?;
-            left = Expr { kind: build(op, Box::new(left), Box::new(right)), pos };
+            left = Expr::new(build(op, Box::new(left), Box::new(right)), pos);
         }
         self.depth = before;
         Ok(left)
@@ -292,7 +297,7 @@ impl Parser<'_> {
             self.deeper()?;
             let inner = self.not_expr()?;
             self.depth -= 1;
-            return Ok(Expr { kind: ExprKind::Not(Box::new(inner)), pos });
+            return Ok(Expr::new(ExprKind::Not(Box::new(inner)), pos));
         }
         self.comparison()
     }
@@ -324,7 +329,7 @@ impl Parser<'_> {
         if rest.is_empty() {
             return Ok(first);
         }
-        Ok(Expr { kind: ExprKind::Compare(Box::new(first), rest), pos })
+        Ok(Expr::new(ExprKind::Compare(Box::new(first), rest), pos))
     }
 
     fn sum(&mut self) -> Parsed<Expr> {
@@ -354,12 +359,12 @@ impl Parser<'_> {
         // `-5` is one number, so the smallest Int can be written down.
         if let Tok::Int(n) = self.peek().clone() {
             self.next();
-            return Ok(Expr { kind: ExprKind::Int(-n), pos });
+            return Ok(Expr::new(ExprKind::Int(-n), pos));
         }
         self.deeper()?;
         let inner = self.unary()?;
         self.depth -= 1;
-        Ok(Expr { kind: ExprKind::Neg(Box::new(inner)), pos })
+        Ok(Expr::new(ExprKind::Neg(Box::new(inner)), pos))
     }
 
     fn atom(&mut self) -> Parsed<Expr> {
@@ -370,10 +375,7 @@ impl Parser<'_> {
             Tok::Word("false") => ExprKind::Bool(false),
             Tok::Word("result") => ExprKind::Result,
             Tok::Name(name) => {
-                if *self.peek() == Tok::Sym("(") {
-                    return self.problem(pos, format!("`{name}(...)` calls a function, and this version of Kavach has no calls yet"), "write the calculation here instead");
-                }
-                ExprKind::Name(name)
+                if self.accept(Tok::Sym("(")) { ExprKind::Call(name, self.list(")")?) } else { ExprKind::Name(name) }
             }
             Tok::Sym("(") => {
                 let inner = self.expr()?;
@@ -384,6 +386,19 @@ impl Parser<'_> {
                 return self.problem(pos, format!("Expected a value but found {}", describe(&other)), "write a number, a name, `true`, `false` or a calculation");
             }
         };
-        Ok(Expr { kind, pos })
+        Ok(Expr::new(kind, pos))
+    }
+
+    /// Values separated by commas, up to and including the closing bracket.
+    fn list(&mut self, close: &'static str) -> Parsed<Vec<Expr>> {
+        let mut items = Vec::new();
+        while *self.peek() != Tok::Sym(close) {
+            items.push(self.expr()?);
+            if !self.accept(Tok::Sym(",")) {
+                break;
+            }
+        }
+        self.expect(Tok::Sym(close), "separate values with `,` and close the list")?;
+        Ok(items)
     }
 }

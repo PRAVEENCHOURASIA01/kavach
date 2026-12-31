@@ -7,12 +7,13 @@ use crate::ast::*;
 use crate::interp::Value;
 use num_bigint::BigInt;
 use num_traits::Signed;
+use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Answer {
     /// No allowed input breaks it.
     Holds,
@@ -20,8 +21,11 @@ pub enum Answer {
     Suspect(Vec<Value>),
     /// No answer, and why.
     Unknown(String),
+    /// Z3 itself failed. This says nothing about the question, so it is never saved.
+    Trouble(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Answers {
     /// `Holds` here means that no input at all satisfies `requires`.
     pub impossible: Answer,
@@ -38,8 +42,14 @@ pub struct Answers {
 const WORK_LIMIT: u32 = 20_000_000;
 const TIME_LIMIT: Duration = Duration::from_secs(30);
 
-pub fn ask(f: &Function) -> Answers {
-    let question = Translation::new(f);
+impl Answers {
+    pub fn all(&self) -> impl Iterator<Item = &Answer> {
+        [&self.impossible, &self.requires_clear, &self.safe].into_iter().chain(&self.ensures)
+    }
+}
+
+pub fn ask(project: &Project, f: &Function) -> Answers {
+    let question = Translation::new(project, f);
     let mut z3 = Z3::start(&question.setup);
     let requires = and(&question.requires);
     let safe = and(&question.safe);
@@ -58,7 +68,7 @@ pub fn ask(f: &Function) -> Answers {
 /// Is there any input that satisfies this contract's `requires`?
 pub fn requires_impossible(f: &Function) -> bool {
     let only_contract = Function { body: None, ensures: Vec::new(), ..f.clone() };
-    ask(&only_contract).impossible == Answer::Holds
+    ask(&Project::default(), &only_contract).impossible == Answer::Holds
 }
 
 fn and(terms: &[String]) -> String {
@@ -71,8 +81,8 @@ fn and(terms: &[String]) -> String {
 
 // ---------------------------------------------------------------- translation
 
-#[derive(Default)]
-struct Translation {
+struct Translation<'a> {
+    project: &'a Project,
     setup: String,
     requires: Vec<String>,
     requires_clear: Vec<String>,
@@ -97,9 +107,18 @@ struct Context<'a> {
     code: bool,
 }
 
-impl Translation {
-    fn new(f: &Function) -> Self {
-        let mut t = Translation::default();
+impl<'a> Translation<'a> {
+    fn new(project: &'a Project, f: &Function) -> Self {
+        let mut t = Translation {
+            project,
+            setup: String::new(),
+            requires: Vec::new(),
+            requires_clear: Vec::new(),
+            safe: Vec::new(),
+            ensures: Vec::new(),
+            returns: Vec::new(),
+            count: 0,
+        };
         t.setup.push_str(
             "(define-fun quot ((a Int) (b Int)) Int (ite (>= a 0) (div a b) (- (div (- a) b))))\n\
              (define-fun left_over ((a Int) (b Int)) Int (- a (* b (quot a b))))\n",
@@ -107,11 +126,8 @@ impl Translation {
         let mut vars = Vec::new();
         for p in &f.params {
             let name = format!("in_{}", p.name);
-            t.setup.push_str(&format!("(declare-const {name} {})\n", p.ty));
-            if p.ty == Type::Int {
-                t.setup.push_str(&format!("(assert {})\n", fits(&name)));
-            }
-            vars.push((p.name.clone(), p.ty, name));
+            t.declare(&name, &p.ty);
+            vars.push((p.name.clone(), p.ty.clone(), name));
         }
         for rule in &f.requires {
             // A rule is only worked out when the ones before it hold.
@@ -128,7 +144,7 @@ impl Translation {
         for (when, value) in std::mem::take(&mut t.returns).into_iter().rev() {
             result = format!("(ite {when} {value} {result})");
         }
-        let result = t.define(f.returns, result);
+        let result = t.define(&f.returns, result);
         for rule in &f.ensures {
             let mut needs = Vec::new();
             let term = t.expr(&rule.expr, &Context { vars: &vars, result: Some(&result), code: false }, "true", &mut needs);
@@ -139,7 +155,7 @@ impl Translation {
     }
 
     /// Give a term a name, so that using it twice does not write it out twice.
-    fn define(&mut self, ty: Type, term: String) -> String {
+    fn define(&mut self, ty: &Type, term: String) -> String {
         self.count += 1;
         let name = format!("t{}", self.count);
         self.setup.push_str(&format!("(define-fun {name} () {ty} {term})\n"));
@@ -152,15 +168,14 @@ impl Translation {
         for stmt in stmts {
             match stmt {
                 Stmt::Declare { name, value, .. } => {
-                    let ty = type_of(value, &state.vars);
                     let term = self.code(value, &state);
-                    let term = self.define(ty, term);
-                    state.vars.push((name.clone(), ty, term));
+                    let term = self.define(&value.ty, term);
+                    state.vars.push((name.clone(), value.ty.clone(), term));
                 }
                 Stmt::Assign { name, value, .. } => {
                     let term = self.code(value, &state);
                     let slot = state.vars.iter().position(|(n, ..)| n == name).expect("checked name");
-                    state.vars[slot].2 = self.define(state.vars[slot].1, term);
+                    state.vars[slot].2 = self.define(&value.ty, term);
                 }
                 Stmt::Return { value, .. } => {
                     let term = self.code(value, &state);
@@ -169,9 +184,9 @@ impl Translation {
                 }
                 Stmt::If { cond, then, otherwise, .. } => {
                     let cond = self.code(cond, &state);
-                    let cond = self.define(Type::Bool, cond);
-                    let yes = self.define(Type::Bool, format!("(and {} {cond})", state.reached));
-                    let no = self.define(Type::Bool, format!("(and {} (not {cond}))", state.reached));
+                    let cond = self.define(&Type::Bool, cond);
+                    let yes = self.define(&Type::Bool, format!("(and {} {cond})", state.reached));
+                    let no = self.define(&Type::Bool, format!("(and {} (not {cond}))", state.reached));
                     let a = self.block(then, State { reached: yes, ..state.clone() });
                     let b = State { reached: no, ..state.clone() };
                     let b = match otherwise {
@@ -184,10 +199,10 @@ impl Translation {
                         (Some(a), Some(b)) => {
                             let mut vars = Vec::new();
                             for ((name, ty, x), (_, _, y)) in a.vars.into_iter().zip(b.vars) {
-                                let term = if x == y { x } else { self.define(ty, format!("(ite {cond} {x} {y})")) };
+                                let term = if x == y { x } else { self.define(&ty, format!("(ite {cond} {x} {y})")) };
                                 vars.push((name, ty, term));
                             }
-                            State { vars, reached: self.define(Type::Bool, format!("(or {} {})", a.reached, b.reached)) }
+                            State { vars, reached: self.define(&Type::Bool, format!("(or {} {})", a.reached, b.reached)) }
                         }
                     };
                 }
@@ -216,7 +231,7 @@ impl Translation {
             ExprKind::Not(a) => format!("(not {})", self.expr(a, cx, reached, needs)),
             ExprKind::Neg(a) => {
                 let a = self.expr(a, cx, reached, needs);
-                let term = self.define(Type::Int, format!("(- {a})"));
+                let term = self.define(&Type::Int, format!("(- {a})"));
                 if cx.code {
                     need(needs, fits(&term));
                 }
@@ -235,7 +250,7 @@ impl Translation {
                     Arith::Div => "quot",
                     Arith::Rem => "left_over",
                 };
-                let term = self.define(Type::Int, format!("({name} {a} {b})"));
+                let term = self.define(&Type::Int, format!("({name} {a} {b})"));
                 if cx.code {
                     need(needs, fits(&term));
                 }
@@ -258,7 +273,7 @@ impl Translation {
             // The right side is only worked out when the left does not decide.
             ExprKind::And(a, b) | ExprKind::Or(a, b) | ExprKind::Implies(a, b) => {
                 let a = self.expr(a, cx, reached, needs);
-                let a = self.define(Type::Bool, a);
+                let a = self.define(&Type::Bool, a);
                 let (name, goes_on) = match e.kind {
                     ExprKind::And(..) => ("and", a.clone()),
                     ExprKind::Or(..) => ("or", format!("(not {a})")),
@@ -267,16 +282,48 @@ impl Translation {
                 let b = self.expr(b, cx, &format!("(and {reached} {goes_on})"), needs);
                 format!("({name} {a} {b})")
             }
+            ExprKind::Call(name, args) => {
+                let args = args.iter().map(|a| self.expr(a, cx, reached, needs)).collect();
+                self.call(name, args, reached, needs)
+            }
         }
     }
-}
 
-fn type_of(e: &Expr, vars: &[(String, Type, String)]) -> Type {
-    match &e.kind {
-        ExprKind::Int(_) | ExprKind::Neg(_) | ExprKind::Arith(..) => Type::Int,
-        ExprKind::Name(name) => vars.iter().find(|(n, ..)| n == name).expect("checked name").1,
-        ExprKind::Result => unreachable!("not allowed in code"),
-        _ => Type::Bool,
+    /// A call is known only by the called function's contract: its `requires`
+    /// must hold here, and in return its `ensures` can be relied on.
+    fn call(&mut self, name: &str, args: Vec<String>, reached: &str, needs: &mut Vec<String>) -> String {
+        let f = self.project.get(name);
+        let vars: Vec<_> = f.params.iter().zip(args).map(|(p, a)| (p.name.clone(), p.ty.clone(), self.define(&p.ty, a))).collect();
+        let mut allowed = reached.to_string();
+        for rule in &f.requires {
+            let term = self.expr(&rule.expr, &Context { vars: &vars, result: None, code: false }, &allowed, needs);
+            let term = self.define(&Type::Bool, term);
+            needs.push(format!("(=> {allowed} {term})"));
+            allowed = format!("(and {allowed} {term})");
+        }
+        let result = self.unknown(&f.returns);
+        for rule in &f.ensures {
+            let cx = Context { vars: &vars, result: Some(&result), code: false };
+            // The called function is checked on its own, so its rules are known to make sense.
+            let term = self.expr(&rule.expr, &cx, &allowed, &mut Vec::new());
+            self.setup.push_str(&format!("(assert (=> {allowed} {term}))\n"));
+        }
+        result
+    }
+
+    /// Some value of this type that nothing else is known about.
+    fn unknown(&mut self, ty: &Type) -> String {
+        self.count += 1;
+        let name = format!("u{}", self.count);
+        self.declare(&name, ty);
+        name
+    }
+
+    fn declare(&mut self, name: &str, ty: &Type) {
+        self.setup.push_str(&format!("(declare-const {name} {ty})\n"));
+        if *ty == Type::Int {
+            self.setup.push_str(&format!("(assert {})\n", fits(name)));
+        }
     }
 }
 
@@ -311,13 +358,13 @@ impl Z3 {
     /// Given the facts, can the goal be false?
     fn ask(&mut self, f: &Function, facts: &[&str], goal: &str) -> Answer {
         let answer = match &mut self.0 {
-            Err(why) => return Answer::Unknown(why.clone()),
+            Err(why) => return Answer::Trouble(why.clone()),
             Ok(z3) => z3.ask(f, facts, goal),
         };
         answer.unwrap_or_else(|why| {
             // After a crash or a timeout, nothing more can be asked.
             self.0 = Err(why.clone());
-            Answer::Unknown(why)
+            Answer::Trouble(why)
         })
     }
 }
@@ -392,11 +439,11 @@ impl Process {
                 let model = self.hear(&format!("(get-value ({}))", names.join(" ")))?;
                 match read_model(&model, f) {
                     Some(input) => Answer::Suspect(input),
-                    None => Answer::Unknown(format!("Z3 gave a reply Kavach could not read: {model}")),
+                    None => Answer::Trouble(format!("Z3 gave a reply Kavach could not read: {model}")),
                 }
             }
             "unknown" => Answer::Unknown("Z3 could not decide within its work limit".into()),
-            other => Answer::Unknown(format!("Z3 gave an unexpected reply: {other}")),
+            other => Answer::Trouble(format!("Z3 gave an unexpected reply: {other}")),
         };
         self.tell("(pop)")?;
         Ok(answer)

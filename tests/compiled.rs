@@ -4,18 +4,17 @@
 mod common;
 use common::random::Writer;
 use common::*;
-use kavach::ast::Function;
-use kavach::check::{Compiled, check};
-use kavach::interp::{Value, run};
-use kavach::wasm::{Ending, Program, compile};
+use kavach::check::Compiled;
+use kavach::interp::Value;
+use kavach::wasm::{Binary, Ending, Program, compile};
 
 /// Run both, and insist on the same value, or the same stop at the same place.
-fn compare(f: &Function, program: &mut Program, input: &[Value]) -> bool {
-    let expected = match run(f, input) {
+fn compare(f: &One, program: &mut Program, input: &[Value]) -> bool {
+    let expected = match f.run(input) {
         Ok(r) => Ending::Returned(r.value),
-        Err(stop) => Ending::Stopped(stop.kind, stop.pos),
+        Err(stop) => Ending::Stopped(stop.kind, stop.function, stop.pos),
     };
-    assert_eq!(program.run(f, input), expected, "{input:?}\n{f:#?}");
+    assert_eq!(program.run(f, input), expected, "{input:?}\n{:#?}", f.body);
     matches!(expected, Ending::Returned(_))
 }
 
@@ -28,7 +27,7 @@ const EDGES: [i64; 17] = [
 fn arithmetic_and_comparisons_match_at_every_edge() {
     for op in ["+", "-", "*", "/", "%"] {
         let f = function(&format!("fn f(a: Int, b: Int) -> Int {{ return a {op} b }}"));
-        let mut program = Program::new(std::slice::from_ref(&f));
+        let mut program = f.compiled();
         for a in EDGES {
             for b in EDGES {
                 compare(&f, &mut program, &[int(a), int(b)]);
@@ -37,7 +36,7 @@ fn arithmetic_and_comparisons_match_at_every_edge() {
     }
     for rule in ["a == b", "a != b", "a < b", "a <= b", "a > b", "a >= b", "a < b <= 2 < a + 5", "3 > a > b >= -9", "(a < b) == (b < a)", "(a < b) != true"] {
         let f = function(&format!("fn f(a: Int, b: Int) -> Bool {{ return {rule} }}"));
-        let mut program = Program::new(std::slice::from_ref(&f));
+        let mut program = f.compiled();
         for a in EDGES {
             for b in EDGES {
                 compare(&f, &mut program, &[int(a), int(b)]);
@@ -45,7 +44,7 @@ fn arithmetic_and_comparisons_match_at_every_edge() {
         }
     }
     let f = function("fn f(a: Int) -> Int { return -a }");
-    let mut program = Program::new(std::slice::from_ref(&f));
+    let mut program = f.compiled();
     for a in EDGES {
         compare(&f, &mut program, &[int(a)]);
     }
@@ -57,7 +56,7 @@ fn random_programs_match() {
     let (mut returned, mut stopped) = (0, 0);
     for _ in 0..5_000 {
         let f = function(&format!("fn f(a: Int, b: Int, flag: Bool) -> Int {}", w.body()));
-        let mut program = Program::new(std::slice::from_ref(&f));
+        let mut program = f.compiled();
         assert_eq!(program.problem(), None);
         for _ in 0..20 {
             let mut pick = || if w.below(3) == 0 { EDGES[w.below(17) as usize] } else { w.below(21) as i64 - 10 };
@@ -71,12 +70,12 @@ fn random_programs_match() {
 
 #[test]
 fn a_file_with_many_functions_runs_the_right_one() {
-    let functions = program("fn one() -> Int { return 1 }\nfn later(a: Int) -> Int\nfn yes(b: Bool) -> Bool { return not b }\nfn two() -> Int { return 2 }");
-    let mut compiled = Program::new(&functions);
-    assert_eq!(compiled.run(&functions[0], &[]), Ending::Returned(int(1)));
-    assert_eq!(compiled.run(&functions[2], &[Value::Bool(true)]), Ending::Returned(Value::Bool(false)));
-    assert_eq!(compiled.run(&functions[3], &[]), Ending::Returned(int(2)));
-    assert!(matches!(compiled.run(&functions[1], &[int(1)]), Ending::Broken(_)));
+    let project = project("fn one() -> Int { return 1 }\nfn later(a: Int) -> Int\nfn yes(b: Bool) -> Bool { return not b }\nfn two() -> Int { return 2 }");
+    let mut compiled = Program::new(&project);
+    assert_eq!(compiled.run(project.get("one"), &[]), Ending::Returned(int(1)));
+    assert_eq!(compiled.run(project.get("yes"), &[Value::Bool(true)]), Ending::Returned(Value::Bool(false)));
+    assert_eq!(compiled.run(project.get("two"), &[]), Ending::Returned(int(2)));
+    assert!(matches!(compiled.run(project.get("later"), &[int(1)]), Ending::Broken(_)));
 }
 
 const SOURCE: &str = "fn f(a: Int, b: Int) -> Int
@@ -89,7 +88,7 @@ const SOURCE: &str = "fn f(a: Int, b: Int) -> Int
 fn miscompiled(from: &str, to: &str) -> Compiled {
     assert!(SOURCE.contains(from));
     let wrong = function(&SOURCE.replace(from, to));
-    check(&function(SOURCE), &mut Program::new(&[wrong])).compiled
+    function(SOURCE).check_compiled(&mut wrong.compiled()).compiled
 }
 
 #[test]
@@ -99,7 +98,7 @@ fn a_wrong_compiler_is_caught() {
         ("a > b", "a >= b", "a = 1, b = 1", "returns 2", "returns 0"),
         ("a - b", "a + b", "a = 2, b = 1", "returns 1", "returns 3"),
         ("b * 2", "b * 3", "a = 0, b = 1", "returns 2", "returns 3"),
-        ("b * 2", "b * 2 / b", "a = 0, b = 0", "returns 0", "stops at line 5: something is divided by zero"),
+        ("b * 2", "b * 2 / b", "a = 0, b = 0", "returns 0", "stops at line 5 in `f`: something is divided by zero"),
     ] {
         match miscompiled(from, to) {
             Compiled::Different { input: found, interpreter, compiled: got } => {
@@ -116,7 +115,7 @@ fn a_wrong_compiler_is_caught() {
 fn stopping_somewhere_else_is_caught() {
     let source = "fn f(a: Int) -> Int { return a + 1 }";
     let moved = "fn f(a: Int) -> Int {\n return a + 1 }";
-    let result = check(&function(source), &mut Program::new(&[function(moved)])).compiled;
+    let result = function(source).check_compiled(&mut function(moved).compiled()).compiled;
     assert!(matches!(result, Compiled::Different { .. }), "{result:?}");
 }
 
@@ -125,12 +124,12 @@ fn stopping_somewhere_else_is_caught() {
 #[test]
 fn damaged_programs_never_pass_by_accident() {
     let f = function(SOURCE);
-    let good = compile(std::slice::from_ref(&f));
+    let Binary { bytes: good, places } = compile(&f.project);
     let (mut refused, mut caught, mut harmless) = (0, 0, 0);
     for i in 0..good.len() {
         let mut bad = good.clone();
         bad[i] ^= 1;
-        let mut program = Program::load(&bad);
+        let mut program = Program::load(&Binary { bytes: bad, places: places.clone() });
         if program.problem().is_some() {
             refused += 1;
             continue;
@@ -138,11 +137,11 @@ fn damaged_programs_never_pass_by_accident() {
         let mut differs = false;
         for a in 0..12 {
             for b in 0..12 {
-                let expected = Ending::Returned(run(&f, &[int(a), int(b)]).unwrap().value);
+                let expected = Ending::Returned(f.run(&[int(a), int(b)]).unwrap().value);
                 differs |= program.run(&f, &[int(a), int(b)]) != expected;
             }
         }
-        match check(&f, &mut program).compiled {
+        match f.check_compiled(&mut program).compiled {
             Compiled::Same { .. } if !differs => harmless += 1,
             Compiled::Same { .. } => panic!("byte {i} changed the program, and check did not notice"),
             _ => caught += 1,
@@ -159,7 +158,7 @@ fn few_allowed_inputs_are_still_compared() {
       ensures result == 5
     { return b - a }";
     let f = function(source);
-    match check(&f, &mut Program::new(std::slice::from_ref(&f))).compiled {
+    match f.check().compiled {
         Compiled::Same { inputs } => assert!(inputs >= 1),
         other => panic!("{other:?}"),
     }

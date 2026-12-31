@@ -1,5 +1,6 @@
 use kavach::approval::{self, Approved, Keys, Lock, Status};
-use kavach::ast::Function;
+use kavach::ast::Project;
+use kavach::saved::{Attempts, MAX_ATTEMPTS, Saved};
 use kavach::project::{self, LoadError};
 use kavach::report::{Checked, Report, diff, problems_json};
 use kavach::ast::Type;
@@ -16,6 +17,7 @@ Kavach checks code against rules that a person approved.
 
   kavach check [folder]            check every function against its contract
   kavach check [folder] --json     the same, for an AI assistant to read
+  kavach check [folder] --fresh    the same, without reusing saved results
   kavach approve [folder]          read and lock contracts (needs your passphrase)
   kavach run <folder> <function> [inputs]
                                    run the compiled program, like
@@ -72,15 +74,16 @@ fn command() -> End {
     let folder = Path::new(words.get(1).copied().unwrap_or("."));
     match (words.first().copied(), flags.as_slice()) {
         _ if words.len() > 2 => End::Error("Give one folder at most.\n\n".to_string() + HELP),
-        (Some("check"), []) => run_check(folder, false),
-        (Some("check"), ["--json"]) => run_check(folder, true),
+        (Some("check"), flags) if flags.iter().all(|f| matches!(*f, "--json" | "--fresh")) => {
+            run_check(folder, flags.contains(&"--json"), flags.contains(&"--fresh"))
+        }
         (Some("approve"), []) => run_approve(folder).unwrap_or_else(End::Error),
         (Some("review"), _) => End::Error("This command is planned, but it is not in this version yet.".into()),
         _ => End::Error(format!("Kavach does not understand `{}`.\n\n{HELP}", args.join(" "))),
     }
 }
 
-fn load(folder: &Path, json: bool) -> Result<Vec<Function>, End> {
+fn load(folder: &Path, json: bool) -> Result<Project, End> {
     project::load(folder).map_err(|e| match e {
         LoadError::Folder(message) if json => {
             println!("{:#}", serde_json::json!({ "ok": false, "error": message }));
@@ -98,10 +101,10 @@ fn load(folder: &Path, json: bool) -> Result<Vec<Function>, End> {
     })
 }
 
-fn run_check(folder: &Path, json: bool) -> End {
+fn run_check(folder: &Path, json: bool, fresh: bool) -> End {
     let start = Instant::now();
-    let functions = match load(folder, json) {
-        Ok(functions) => functions,
+    let project = match load(folder, json) {
+        Ok(project) => project,
         Err(end) => return end,
     };
     let keys = match Keys::of_this_person() {
@@ -110,20 +113,20 @@ fn run_check(folder: &Path, json: bool) -> End {
     };
     let lock = approval::read_lock(folder, &keys);
     let contracts = lock.contracts();
-    let missing = approval::missing(&contracts, &functions).into_iter().map(|(n, a)| (n.clone(), a.clone())).collect();
-    let mut program = Program::new(&functions);
-    let functions = functions
-        .into_iter()
-        .map(|f| {
-            let status = approval::status(&contracts, &f);
-            let results = if matches!(status, Status::Changed { .. }) {
-                check::not_checked(&f, "its contract was changed without approval")
-            } else {
-                check::check(&f, &mut program)
-            };
-            Checked { function: f, status, results }
-        })
-        .collect();
+    let missing = approval::missing(&contracts, &project.functions).into_iter().map(|(n, a)| (n.clone(), a.clone())).collect();
+    let mut saved = if fresh { Saved::fresh(folder) } else { Saved::open(folder) };
+    let changed = |f: &_| matches!(approval::status(&contracts, f), Status::Changed { .. }).then(|| "its contract was changed without approval".to_string());
+    let results = check::check_all(&project, changed, &mut saved);
+    saved.save();
+    let mut attempts = Attempts::open(folder);
+    let mut functions: Vec<Checked> = Vec::new();
+    for (f, results) in project.functions.into_iter().zip(results) {
+        attempts.record(&f, &results);
+        functions.push(Checked { status: approval::status(&contracts, &f), attempts: attempts.failed(&f.name), results, function: f });
+    }
+    attempts.save();
+    // In the order a person reads them, not the order they call each other.
+    functions.sort_by(|a, b| (&a.function.file, a.function.pos.line).cmp(&(&b.function.file, b.function.pos.line)));
     let lock_problem = if let Lock::Untrusted(why) = lock { Some(why) } else { None };
     let report = Report { functions, missing, lock_problem, key: keys.code(), time: start.elapsed() };
     if json {
@@ -138,17 +141,18 @@ fn run_function(words: &[String]) -> Result<End, String> {
     let [folder, name, inputs @ ..] = words else {
         return Err("Give the folder, the function and its inputs, like `kavach run examples/ship ship 5 3 1`.".into());
     };
-    let functions = match load(Path::new(folder), false) {
-        Ok(functions) => functions,
+    let project = match load(Path::new(folder), false) {
+        Ok(project) => project,
         Err(end) => return Ok(end),
     };
+    let functions = &project.functions;
     let Some(f) = functions.iter().find(|f| f.name == *name) else {
         let names: Vec<&str> = functions.iter().map(|f| f.name.as_str()).collect();
         return Err(format!("There is no function `{name}` in `{folder}`. It has: {}.", names.join(", ")));
     };
     let params: Vec<String> = f.params.iter().map(|p| format!("{}: {}", p.name, p.ty)).collect();
     let takes = if params.is_empty() { "no inputs".into() } else { params.join(", ") };
-    if f.body.is_none() {
+    if let Some(name) = &f.missing_code {
         return Err(format!("`{name}` has rules but no code yet, so there is nothing to run."));
     }
     if inputs.len() != f.params.len() {
@@ -179,13 +183,13 @@ fn run_function(words: &[String]) -> Result<End, String> {
             }
         }
     }
-    match Program::new(&functions).run(f, &args) {
+    match Program::new(&project).run(f, &args) {
         Ending::Returned(value) => {
             println!("{value}");
             Ok(End::Passed)
         }
-        Ending::Stopped(kind, pos) => {
-            eprintln!("`{name}` stopped at {}:{}: {kind}", f.file, pos.line);
+        Ending::Stopped(kind, function, pos) => {
+            eprintln!("`{function}` stopped at {}:{}: {kind}", project.get(&function).file, pos.line);
             Ok(End::NotPassed)
         }
         Ending::Broken(why) => Err(format!("{why}. That is a bug in Kavach; please report it.")),
@@ -227,7 +231,7 @@ impl Person {
 fn run_approve(folder: &Path) -> Result<End, String> {
     let mut person = Person::find()?;
     let functions = match load(folder, false) {
-        Ok(functions) => functions,
+        Ok(project) => project.functions,
         Err(end) => return Ok(end),
     };
     let keys = Keys::of_this_person()?;
@@ -267,8 +271,18 @@ fn run_approve(folder: &Path) -> Result<End, String> {
         }
         person.say("");
     }
+    // More attempts change no contract, so they need a person but no passphrase.
+    let mut attempts = Attempts::open(folder);
+    let mut allowed = false;
+    for name in attempts.all_stopped() {
+        if person.agrees(&format!("`{name}` failed {MAX_ATTEMPTS} times. Allow {MAX_ATTEMPTS} more attempts?")) {
+            attempts.allow_more(&name);
+            allowed = true;
+        }
+    }
+    attempts.save();
     if decided == 0 {
-        person.say("Nothing was approved or changed.");
+        person.say(if allowed { "No contract was changed." } else { "Nothing was approved or changed." });
         return Ok(End::Passed);
     }
 

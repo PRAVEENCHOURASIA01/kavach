@@ -1,10 +1,14 @@
 //! Decides the result of every rule.
 
 use crate::ast::*;
+use crate::saved::{Keys, Saved};
 use crate::inputs::{Inputs, shrink};
-use crate::interp::{Returned, Stop, Value, fill_in, holds, run};
-use crate::solver::{self, Answer};
-use crate::wasm::{Ending, Program};
+use crate::interp::{Returned, Stop, StopKind, Value, fill_in, holds, run};
+use crate::solver::{self, Answer, Answers};
+use crate::wasm::{Ending, Program, compile};
+use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The built-in rule that every function has.
 pub const NEVER_STOPS: &str = "never stops with an error";
@@ -15,10 +19,10 @@ const TESTS: usize = 10_000;
 const DOUBLE_CHECKS: usize = 1_000;
 /// Fewer passing inputs than this is not worth calling tested.
 const ENOUGH: usize = 100;
-/// How many inputs to look through for ones that satisfy `requires`.
-const MAX_TRIES: usize = 200_000;
+/// Give up on finding more inputs after this many in a row that `requires` rules out.
+const MAX_MISSES: usize = 20_000;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Outcome {
     /// Z3 showed that it holds for every allowed input.
     Proved,
@@ -28,19 +32,21 @@ pub enum Outcome {
     NotChecked { why: String },
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Failure {
     pub input: Vec<(String, Value)>,
     pub returned: Option<Value>,
     /// The line that returned the wrong answer, or that stopped.
     pub line: u32,
+    /// The function that line is in, which may be one that was called.
+    pub function: String,
     pub expected: String,
     pub actual: String,
     /// Set when Z3 said "proved" but running the code showed otherwise.
     pub kavach_bug: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RuleResult {
     pub name: String,
     pub formula: Option<String>,
@@ -49,16 +55,27 @@ pub struct RuleResult {
 
 /// Whether the compiled program does the same as the interpreter. Running it is
 /// a test and never a proof, so there is no "proved" here.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Compiled {
     Same { inputs: usize },
     Different { input: Vec<(String, Value)>, interpreter: String, compiled: String },
     NotCompared { why: String },
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Results {
     pub rules: Vec<RuleResult>,
     pub compiled: Compiled,
+    /// How many inputs each rule passed, even when it was proved.
+    pub passed: Vec<usize>,
+}
+
+impl Results {
+    /// The worst result among the rules and the compiled program.
+    pub fn rank(&self) -> u8 {
+        let rules = self.rules.iter().map(|r| r.outcome.rank());
+        rules.chain([self.compiled.rank()]).min().expect("every function has the built-in rule")
+    }
 }
 
 impl Compiled {
@@ -87,7 +104,7 @@ impl Outcome {
 /// Give every rule the same "not checked" result.
 pub fn not_checked(f: &Function, why: &str) -> Results {
     let rules = rules(f).map(|(name, formula)| RuleResult { name, formula, outcome: Outcome::NotChecked { why: why.to_string() } });
-    Results { rules: rules.collect(), compiled: Compiled::NotCompared { why: why.to_string() } }
+    Results { rules: rules.collect(), compiled: Compiled::NotCompared { why: why.to_string() }, passed: vec![0; f.ensures.len() + 1] }
 }
 
 fn rules(f: &Function) -> impl Iterator<Item = (String, Option<String>)> + '_ {
@@ -110,14 +127,85 @@ struct Tried {
     seen: Vec<Option<Seen>>,
 }
 
+/// Check every function, several at a time. `skip` can give a reason not to
+/// check one. The results are in the same order as the functions.
+pub fn check_all(project: &Project, skip: impl Fn(&Function) -> Option<String> + Sync, saved: &mut Saved) -> Vec<Results> {
+    let binary = compile(project);
+    let keys = Keys::new(project, saved.tools());
+    let next = AtomicUsize::new(0);
+    let done: Mutex<Vec<Option<Results>>> = Mutex::new(vec![None; project.functions.len()]);
+    let news = Mutex::new(saved.empty_copy());
+    let work = || {
+        let mut program = Program::load(&binary);
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(f) = project.functions.get(i) else { return };
+            let results = match skip(f) {
+                Some(why) => not_checked(f, &why),
+                None => check_one(project, f, &mut program, saved, &keys, &news),
+            };
+            done.lock().expect("no thread panicked")[i] = Some(results);
+        }
+    };
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8).min(project.functions.len());
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(scope, work).expect("starting a thread");
+        }
+    });
+    let mut results: Vec<Results> = done.into_inner().expect("no thread panicked").into_iter().map(|r| r.expect("every function was visited")).collect();
+    *saved = news.into_inner().expect("no thread panicked");
+    rely_on_called_functions(project, &mut results);
+    results
+}
+
+/// Use whatever saved work still applies, and do the rest.
+fn check_one(project: &Project, f: &Function, program: &mut Program, saved: &Saved, keys: &Keys, news: &Mutex<Saved>) -> Results {
+    if let Some(results) = saved.results(keys, f) {
+        news.lock().expect("no thread panicked").keep(keys, f, saved.answers(keys, f), Some(results.clone()));
+        return results;
+    }
+    let old = saved.answers(keys, f);
+    let answers = old.clone().or_else(|| f.missing_code.is_none().then(|| solver::ask(project, f)));
+    let results = check_with(project, f, program, answers.as_ref());
+    // Only a clean pass is worth keeping. Everything else is looked at again.
+    let passed = (results.rank() >= 2).then(|| results.clone());
+    news.lock().expect("no thread panicked").keep(keys, f, answers, passed);
+    results
+}
+
+/// A caller is checked against the contracts of the functions it calls, so its
+/// result is only as good as theirs.
+fn rely_on_called_functions(project: &Project, results: &mut [Results]) {
+    for (i, f) in project.functions.iter().enumerate() {
+        if results[i].rank() == 1 && f.missing_code.is_some() {
+            continue;
+        }
+        for name in &f.calls {
+            let rank = results[project.index[name]].rank();
+            if rank < 2 {
+                let what = if rank == 0 { "failed" } else { "is not checked" };
+                results[i] = not_checked(f, &format!("it calls `{name}`, which {what}; deal with `{name}` first"));
+                break;
+            }
+            let Results { rules, passed, .. } = &mut results[i];
+            for (r, passed) in rules.iter_mut().zip(passed) {
+                if rank == 2 && r.outcome == Outcome::Proved {
+                    r.outcome = Outcome::Tested { inputs: *passed, why_not_proved: format!("it relies on `{name}`, which is only tested") };
+                }
+            }
+        }
+    }
+}
+
 /// Run one input, or return `None` if `requires` rules it out.
-fn try_input(f: &Function, input: &[Value]) -> Result<Option<Tried>, Stop> {
+fn try_input(project: &Project, f: &Function, input: &[Value]) -> Result<Option<Tried>, Stop> {
     for r in &f.requires {
         if !holds(f, &r.expr, input, None)? {
             return Ok(None);
         }
     }
-    let ran = run(f, input);
+    let ran = run(project, f, input);
     let seen = match &ran {
         Err(_) => std::iter::once(Some(Seen::Broken)).chain(f.ensures.iter().map(|_| None)).collect(),
         Ok(returned) => {
@@ -135,32 +223,44 @@ fn try_input(f: &Function, input: &[Value]) -> Result<Option<Tried>, Stop> {
 }
 
 /// Both must return the same value, or stop at the same place for the same reason.
-fn same(ran: &Result<Returned, Stop>, compiled: &Ending) -> bool {
-    match (ran, compiled) {
+fn same(ran: &Result<Returned, Stop>, mut compiled: impl FnMut() -> Ending) -> bool {
+    // The compiled program does not look at `requires`, so it carries on past
+    // a call that is not allowed. The interpreter has already reported that.
+    if matches!(ran, Err(stop) if stop.kind == StopKind::NotAllowed) {
+        return true;
+    }
+    match (ran, &compiled()) {
         (Ok(a), Ending::Returned(b)) => a.value == *b,
-        (Err(a), Ending::Stopped(kind, pos)) => a.kind == *kind && a.pos == *pos,
+        (Err(a), Ending::Stopped(kind, function, pos)) => a.kind == *kind && a.function == *function && a.pos == *pos,
         _ => false,
     }
 }
 
 /// Describe the simplest input on which the two disagree.
-fn difference(f: &Function, program: &mut Program, input: Vec<Value>) -> Compiled {
+fn difference(project: &Project, f: &Function, program: &mut Program, input: Vec<Value>) -> Compiled {
     let input = shrink(input, |candidate| {
-        matches!(try_input(f, candidate), Ok(Some(tried)) if !same(&tried.ran, &program.run(f, candidate)))
+        matches!(try_input(project, f, candidate), Ok(Some(tried)) if !same(&tried.ran, || program.run(f, candidate)))
     });
-    let interpreter = match run(f, &input) {
+    let interpreter = match run(project, f, &input) {
         Ok(r) => Ending::Returned(r.value),
-        Err(stop) => Ending::Stopped(stop.kind, stop.pos),
+        Err(stop) => Ending::Stopped(stop.kind, stop.function, stop.pos),
     };
     Compiled::Different { interpreter: interpreter.to_string(), compiled: program.run(f, &input).to_string(), input: named(f, &input) }
 }
 
-/// Check one function. `program` is the compiled form of the code it is in.
-pub fn check(f: &Function, program: &mut Program) -> Results {
+/// Check one function on its own. `program` is the compiled form of the project.
+pub fn check(project: &Project, f: &Function, program: &mut Program) -> Results {
+    check_with(project, f, program, f.missing_code.is_none().then(|| solver::ask(project, f)).as_ref())
+}
+
+fn check_with(project: &Project, f: &Function, program: &mut Program, answers: Option<&Answers>) -> Results {
     if f.body.is_none() {
         return not_checked(f, "no code has been written yet");
     }
-    let answers = solver::ask(f);
+    if let Some(name) = &f.missing_code {
+        return not_checked(f, &format!("it needs `{name}`, which has no code yet"));
+    }
+    let answers = answers.expect("asked for every function with code").clone();
     if answers.impossible == Answer::Holds {
         return not_checked(f, "no input can ever satisfy `requires`, so the rules say nothing");
     }
@@ -176,15 +276,20 @@ pub fn check(f: &Function, program: &mut Program) -> Results {
     let mut broken: Vec<Option<Vec<Value>>> = vec![None; proofs.len()];
     let mut unclear: Vec<Option<String>> = vec![None; proofs.len()];
     let mut different: Option<Vec<Value>> = None;
-    let mut allowed = 0;
-    for input in Inputs::new(f, hints).take(MAX_TRIES) {
-        let tried = match try_input(f, &input) {
+    let (mut allowed, mut misses) = (0, 0);
+    for input in Inputs::new(f, hints) {
+        misses += 1;
+        if misses > MAX_MISSES {
+            break;
+        }
+        let tried = match try_input(project, f, &input) {
             Ok(None) => continue,
             Ok(Some(tried)) => tried,
             Err(stop) => return not_checked(f, &unclear_rule("requires", f, &input, &stop)),
         };
         allowed += 1;
-        if different.is_none() && program.problem().is_none() && !same(&tried.ran, &program.run(f, &input)) {
+        misses = 0;
+        if different.is_none() && program.problem().is_none() && !same(&tried.ran, || program.run(f, &input)) {
             different = Some(input.clone());
         }
         for (k, seen) in tried.seen.into_iter().enumerate() {
@@ -206,20 +311,20 @@ pub fn check(f: &Function, program: &mut Program) -> Results {
     let mut outcomes: Vec<Outcome> = Vec::new();
     for (k, proof) in proofs.iter().enumerate() {
         outcomes.push(if let Some(input) = &broken[k] {
-            Outcome::Failed(failure(f, k, input.clone(), *proof == Answer::Holds))
+            Outcome::Failed(failure(project, f, k, input.clone(), *proof == Answer::Holds))
         } else if let Some(why) = &unclear[k] {
             Outcome::NotChecked { why: why.clone() }
         } else if *proof == Answer::Holds {
             Outcome::Proved
         } else if passed[k] < enough {
-            Outcome::NotChecked { why: format!("{}, and only {} test inputs reached this rule", why_not(proof), passed[k]) }
+            Outcome::NotChecked { why: format!("{}, and only {} test inputs reached this rule", why_not(f, proof), passed[k]) }
         } else {
-            Outcome::Tested { inputs: passed[k], why_not_proved: why_not(proof) }
+            Outcome::Tested { inputs: passed[k], why_not_proved: why_not(f, proof) }
         });
     }
     // `requires` must make sense for every input before anything counts as proved.
     if answers.requires_clear != Answer::Holds {
-        let why = format!("it is not proved that `requires` can always be worked out: {}", why_not(&answers.requires_clear));
+        let why = format!("it is not proved that `requires` can always be worked out: {}", why_not(f, &answers.requires_clear));
         for (k, o) in outcomes.iter_mut().enumerate() {
             if *o == Outcome::Proved {
                 *o = Outcome::Tested { inputs: passed[k], why_not_proved: why.clone() };
@@ -230,14 +335,14 @@ pub fn check(f: &Function, program: &mut Program) -> Results {
     let compiled = if let Some(why) = program.problem() {
         Compiled::NotCompared { why: why.to_string() }
     } else if let Some(input) = different {
-        difference(f, program, input)
+        difference(project, f, program, input)
     } else if allowed == 0 {
         Compiled::NotCompared { why: "no input was found that satisfies `requires`".into() }
     } else {
         Compiled::Same { inputs: allowed }
     };
     let rules = rules(f).zip(outcomes).map(|((name, formula), outcome)| RuleResult { name, formula, outcome }).collect();
-    Results { rules, compiled }
+    Results { rules, compiled, passed }
 }
 
 /// A rule about `result` means little if the function might not return one.
@@ -258,11 +363,18 @@ fn depend_on_never_stopping(outcomes: &mut [Outcome], passed: &[usize]) {
     }
 }
 
-fn why_not(answer: &Answer) -> String {
+fn why_not(f: &Function, answer: &Answer) -> String {
     match answer {
         Answer::Holds => unreachable!("this was proved"),
-        Answer::Suspect(_) => "Z3 suggested a failing input, but it did not fail when run".into(),
-        Answer::Unknown(why) => why.clone(),
+        Answer::Suspect(_) => {
+            let mut why = "Z3 suggested a failing input, but it did not fail when run".to_string();
+            if !f.calls.is_empty() {
+                let names: Vec<String> = f.calls.iter().map(|n| format!("`{n}`")).collect();
+                why += &format!("; the contract of {} may say too little to prove this", names.join(" or "));
+            }
+            why
+        }
+        Answer::Unknown(why) | Answer::Trouble(why) => why.clone(),
     }
 }
 
@@ -280,17 +392,18 @@ fn unclear_rule(word: &str, f: &Function, input: &[Value], stop: &Stop) -> Strin
 }
 
 /// Shrink a failing input, then describe what went wrong.
-fn failure(f: &Function, rule: usize, input: Vec<Value>, kavach_bug: bool) -> Failure {
+fn failure(project: &Project, f: &Function, rule: usize, input: Vec<Value>, kavach_bug: bool) -> Failure {
     let still_fails = |candidate: &[Value]| {
-        matches!(try_input(f, candidate), Ok(Some(tried)) if matches!(tried.seen[rule], Some(Seen::Broken)))
+        matches!(try_input(project, f, candidate), Ok(Some(tried)) if matches!(tried.seen[rule], Some(Seen::Broken)))
     };
     let input = shrink(input, still_fails);
     let named = named(f, &input);
-    match run(f, &input) {
-        Err(Stop { pos, reason, .. }) => Failure {
+    match run(project, f, &input) {
+        Err(Stop { pos, reason, function, .. }) => Failure {
             input: named,
             returned: None,
             line: pos.line,
+            function,
             expected: "the function returns a value".into(),
             actual: format!("it stops: {reason}"),
             kavach_bug,
@@ -300,6 +413,7 @@ fn failure(f: &Function, rule: usize, input: Vec<Value>, kavach_bug: bool) -> Fa
             expected: fill_in(f, &f.ensures[rule - 1].expr, &input).to_string(),
             actual: format!("result = {}", returned.value),
             line: returned.pos.line,
+            function: f.name.clone(),
             returned: Some(returned.value),
             kavach_bug,
         },

@@ -3,6 +3,7 @@
 use crate::approval::{Approved, Status};
 use crate::ast::{Function, Problem};
 use crate::interp::Value;
+use crate::saved::MAX_ATTEMPTS;
 use crate::check::{Compiled, Outcome, Results, RuleResult};
 use serde_json::{Map, Value as Json, json};
 use std::time::Duration;
@@ -11,6 +12,8 @@ pub struct Checked {
     pub function: Function,
     pub status: Status,
     pub results: Results,
+    /// How many versions have failed since it last passed.
+    pub attempts: usize,
 }
 
 pub struct Report {
@@ -25,14 +28,17 @@ pub struct Report {
 }
 
 impl Checked {
-    /// The worst result among the rules and the compiled program.
     fn rank(&self) -> u8 {
-        let rules = self.results.rules.iter().map(|r| r.outcome.rank());
-        rules.chain([self.results.compiled.rank()]).min().expect("every function has the built-in rule")
+        self.results.rank()
+    }
+
+    /// Too many attempts failed, so a person has to look.
+    fn stopped(&self) -> bool {
+        self.attempts >= MAX_ATTEMPTS
     }
 
     fn passes(&self) -> bool {
-        self.rank() >= 2 && matches!(self.status, Status::Approved { .. })
+        self.rank() >= 2 && matches!(self.status, Status::Approved { .. }) && !self.stopped()
     }
 }
 
@@ -70,6 +76,12 @@ impl Report {
                     continue;
                 }
             }
+            if c.stopped() {
+                line(format!("  STOPPED: {MAX_ATTEMPTS} attempts failed. A person must look at it, then run `kavach approve`"));
+                line("  to allow more.".into());
+            } else if c.attempts > 0 {
+                line(format!("  attempt {} of {MAX_ATTEMPTS} failed", c.attempts));
+            }
             // One line is enough when nothing was checked for one shared reason.
             if let Some(why) = shared_reason(&c.results.rules) {
                 line(format!("  {why}\n"));
@@ -97,7 +109,8 @@ impl Report {
                         if x.returned.is_some() {
                             detail(format!("expected  {}", x.expected));
                         }
-                        detail(format!("actual    {}, at line {}", x.actual, x.line));
+                        let place = if x.function == f.name { String::new() } else { format!(" in `{}`", x.function) };
+                        detail(format!("actual    {}, at line {}{place}", x.actual, x.line));
                         if x.kavach_bug {
                             detail(KAVACH_BUG.into());
                         }
@@ -185,6 +198,11 @@ fn function_json(c: &Checked) -> Json {
             "Put the approved contract back exactly, then change only the body. You cannot approve a change.".into(),
         ),
     };
+    let next = if c.stopped() {
+        format!("Stop. {MAX_ATTEMPTS} attempts failed. Ask a person to look, then to run `kavach approve` to allow more.")
+    } else {
+        next
+    };
     json!({
         "function": f.name,
         "file": f.file,
@@ -192,6 +210,8 @@ fn function_json(c: &Checked) -> Json {
         "result": word(c.rank()),
         "approval": approval,
         "next": next,
+        "failed_attempts": c.attempts,
+        "attempts_allowed": MAX_ATTEMPTS,
         "rules": c.results.rules.iter().map(rule_json).collect::<Vec<_>>(),
         "compiled_program": match &c.results.compiled {
             Compiled::Same { inputs } => json!({"result": "tested", "inputs_with_the_same_answer": inputs}),
@@ -230,6 +250,7 @@ fn rule_json(r: &RuleResult) -> Json {
             put("expected", json!(x.expected));
             put("actual", json!(x.actual));
             put("line", json!(x.line));
+            put("in_function", json!(x.function));
             if x.kavach_bug {
                 put("warning", json!(KAVACH_BUG));
             }

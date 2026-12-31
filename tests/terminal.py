@@ -2,7 +2,7 @@
 
 usage: terminal.py path-to-kavach
 """
-import os, pty, re, shutil, subprocess, sys, tempfile, time
+import os, pty, re, select, shutil, signal, subprocess, sys, tempfile, time
 
 KAVACH = sys.argv[1]
 CODE = 'fn half(a: Int) -> Int\n  requires a >= 0\n  ensures "at most half": result * 2 <= a\n{ return a / 2 }\n'
@@ -30,6 +30,9 @@ def person(*answers):
         os.execve(KAVACH, [KAVACH, "approve", project], env)
     screen, seen = "", 0
     while True:
+        if not select.select([fd], [], [], 15)[0]:
+            os.kill(pid, signal.SIGKILL)
+            sys.exit(f"FAILED: kavach is waiting for an answer the test does not have\n{screen}")
         try:
             data = os.read(fd, 4096)
         except OSError:
@@ -87,5 +90,19 @@ try:
     write(CODE.replace("half(", "other("))
     code, screen = person("n", "y", "secret pass")
     expect(code == 0 and "REMOVED FUNCTION" in screen and '"half"' not in read_lock(), "the person can remove an approval", screen)
+
+    # Five failed versions stop the loop until a person allows more.
+    write(CODE)
+    code, screen = person("y", "secret pass")
+    expect(code == 0, "the contract is approved again", screen)
+    for n in range(1, 6):
+        write(CODE.replace("a / 2", f"a / 2 + {n}"))
+        out = check()
+    expect("STOPPED: 5 attempts failed" in out.stdout, "the loop stops after five failed attempts", out.stdout)
+    write(CODE)
+    expect(check().returncode == 1, "correct code still waits for a person")
+    code, screen = person("y")
+    expect(code == 0 and "failed 5 times" in screen and "assphrase" not in screen, "the person can allow more attempts", screen)
+    expect(check().returncode == 0, "then it passes")
 finally:
     shutil.rmtree(root)

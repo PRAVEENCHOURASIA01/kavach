@@ -26,7 +26,7 @@ fn approved(name: &str) -> Place {
 }
 
 fn contracts(source: &str) -> Contracts {
-    program(source).iter().map(|f| (f.name.clone(), Approved { contract: f.contract(), approved_on: "2026-12-31".into() })).collect()
+    project(source).functions.iter().map(|f| (f.name.clone(), Approved { contract: f.contract(), approved_on: "2026-12-31".into() })).collect()
 }
 
 impl Place {

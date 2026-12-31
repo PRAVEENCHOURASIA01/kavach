@@ -2,11 +2,11 @@
 
 mod common;
 use common::*;
-use kavach::interp::{Value, run};
+use kavach::interp::Value;
 
 fn value(expr: &str) -> String {
     let f = function(&format!("fn f(min: Int) -> Int {{ return {expr} }}"));
-    match run(&f, &[int(i64::MIN)]) {
+    match f.run(&[int(i64::MIN)]) {
         Ok(r) => r.value.to_string(),
         Err(stop) => format!("stops: {}", stop.reason),
     }
@@ -52,9 +52,9 @@ fn errors_stop_the_program() {
 #[test]
 fn and_or_skip_the_right_side() {
     let f = function("fn f(a: Int) -> Bool { return a != 0 and 10 / a > 1 }");
-    assert_eq!(run(&f, &[int(0)]).unwrap().value, Value::Bool(false));
+    assert_eq!(f.run(&[int(0)]).unwrap().value, Value::Bool(false));
     let f = function("fn f(a: Int) -> Bool { return a == 0 or 10 / a > 1 }");
-    assert_eq!(run(&f, &[int(0)]).unwrap().value, Value::Bool(true));
+    assert_eq!(f.run(&[int(0)]).unwrap().value, Value::Bool(true));
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn variables_and_branches() {
          }",
     );
     for (a, expected) in [(20, 25), (-3, 0), (4, 1)] {
-        assert_eq!(run(&f, &[int(a)]).unwrap().value, int(expected));
+        assert_eq!(f.run(&[int(a)]).unwrap().value, int(expected));
     }
 }
 
@@ -102,7 +102,7 @@ fn contracts_print_the_same_after_reading_them_back() {
         let (first, second) = (function(&source(rule)), function(&once));
         for n in 0..125 {
             let input = [int(n % 5 - 2), int(n / 5 % 5 - 2), int(n / 25 - 2)];
-            let of = |f: &kavach::ast::Function| kavach::interp::holds(f, &f.requires[0].expr, &input, None).ok();
+            let of = |f: &One| kavach::interp::holds(f, &f.requires[0].expr, &input, None).ok();
             assert_eq!(of(&first), of(&second), "{rule}");
         }
     }
@@ -138,7 +138,13 @@ fn mistakes_are_explained() {
         (body("return 9223372036854775808"), "does not fit in Int", "Int goes from"),
         (body("return a + ok"), "`+` needs numbers", "use a number"),
         (body("return result"), "only known after", "only in `ensures`"),
-        (body("return f(1)"), "no calls yet", "calculation here"),
+        (body("return g(1)"), "no function named `g`", "write this function"),
+        (body("return f(1, ok)"), "cannot call itself", "use a loop"),
+        ("fn g(a: Int) -> Int { return h(a) }\nfn h(a: Int) -> Int { return g(a) }".into(), "`g` calls `h` calls `g`", "use a loop"),
+        ("fn g(a: Int) -> Int { return 1 }\nfn h(a: Int) -> Int { return g(a, 1) }".into(), "gives 2 inputs, but `g` takes 1", "(a: Int)"),
+        ("fn g(a: Int) -> Int { return 1 }\nfn h(a: Int) -> Int { return g(a > 1) }".into(), "`g` needs Int for `a`", "use a number"),
+        ("fn g(a: Int) -> Int { return 1 }\nfn h(a: Int) -> Int\n  ensures g(a) == 1\n{ return 1 }".into(), "A rule cannot call `g`", "quietly change"),
+        ("fn g(a: Int) -> Int { return 1 }\nfn h(a: Int) -> Int {\n g(a)\n return 1 }".into(), "result of `g(...)` is not used", "give it a name"),
         (body("for i in 0..3 { }\nreturn 1"), "not in this version", "choose another"),
         (body("return a > 0 implies ok"), "only for rules", "use `if`"),
         (body("a + 1\nreturn a"), "Expected `=`", "a statement starts with"),

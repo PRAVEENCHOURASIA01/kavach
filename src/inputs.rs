@@ -188,6 +188,7 @@ fn interesting(f: &Function) -> Vec<i64> {
                 }
             }
             ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::Result => {}
+            ExprKind::Call(_, args) => args.iter().for_each(|e| expr(e, out)),
             ExprKind::Neg(a) | ExprKind::Not(a) => expr(a, out),
             ExprKind::Arith(_, a, b) | ExprKind::And(a, b) | ExprKind::Or(a, b) | ExprKind::Implies(a, b) => {
                 expr(a, out);

@@ -6,7 +6,7 @@ use num_bigint::BigInt;
 use num_traits::{ToPrimitive, Zero};
 use std::fmt;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Value {
     Int(BigInt),
     Bool(bool),
@@ -25,6 +25,8 @@ impl fmt::Display for Value {
 pub enum StopKind {
     Overflow,
     DivideByZero,
+    /// A call with inputs that the called function's `requires` rules out.
+    NotAllowed,
 }
 
 impl fmt::Display for StopKind {
@@ -32,6 +34,7 @@ impl fmt::Display for StopKind {
         f.write_str(match self {
             StopKind::Overflow => "a number does not fit in Int",
             StopKind::DivideByZero => "something is divided by zero",
+            StopKind::NotAllowed => "a function is called with inputs that its `requires` rules out",
         })
     }
 }
@@ -40,6 +43,8 @@ impl fmt::Display for StopKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stop {
     pub kind: StopKind,
+    /// The function it stopped in, which may be one that was called.
+    pub function: String,
     pub pos: Pos,
     pub reason: String,
 }
@@ -51,8 +56,8 @@ pub struct Returned {
 }
 
 /// Run a function. The caller must have type-checked it and supplied a body.
-pub fn run(f: &Function, args: &[Value]) -> Result<Returned, Stop> {
-    let mut env = Env::new(f, args, None, false);
+pub fn run(project: &Project, f: &Function, args: &[Value]) -> Result<Returned, Stop> {
+    let mut env = Env { project: Some(project), ..Env::new(f, args, None, false) };
     let body = f.body.as_ref().expect("only functions with code are run");
     Ok(env.block(body)?.expect("the type checker makes every path return"))
 }
@@ -72,7 +77,7 @@ pub fn fill_in(f: &Function, rule: &Expr, args: &[Value]) -> Expr {
     fn mentions_result(e: &Expr) -> bool {
         match &e.kind {
             ExprKind::Result => true,
-            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Name(_) => false,
+            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::Call(..) => false,
             ExprKind::Neg(a) | ExprKind::Not(a) => mentions_result(a),
             ExprKind::Arith(_, a, b) | ExprKind::And(a, b) | ExprKind::Or(a, b) | ExprKind::Implies(a, b) => {
                 mentions_result(a) || mentions_result(b)
@@ -81,7 +86,7 @@ pub fn fill_in(f: &Function, rule: &Expr, args: &[Value]) -> Expr {
         }
     }
     fn go(env: &mut Env, e: &Expr) -> Expr {
-        let make = |kind| Expr { kind, pos: e.pos };
+        let make = |kind| Expr::new(kind, e.pos);
         if !mentions_result(e) {
             return match env.eval(e) {
                 Ok(Value::Int(n)) => make(ExprKind::Int(n)),
@@ -120,6 +125,9 @@ pub fn fill_in(f: &Function, rule: &Expr, args: &[Value]) -> Expr {
 }
 
 struct Env<'a> {
+    f: &'a Function,
+    /// Only code can call functions; rules cannot.
+    project: Option<&'a Project>,
     vars: Vec<(&'a str, Value)>,
     result: Option<&'a Value>,
     /// Inside a rule, numbers have no size limit.
@@ -130,7 +138,7 @@ impl<'a> Env<'a> {
     fn new(f: &'a Function, args: &[Value], result: Option<&'a Value>, unlimited: bool) -> Self {
         assert_eq!(f.params.len(), args.len());
         let vars = f.params.iter().map(|p| p.name.as_str()).zip(args.iter().cloned()).collect();
-        Env { vars, result, unlimited }
+        Env { f, project: None, vars, result, unlimited }
     }
 
     fn block(&mut self, stmts: &'a [Stmt]) -> Result<Option<Returned>, Stop> {
@@ -185,7 +193,24 @@ impl<'a> Env<'a> {
             return Ok(Value::Int(n));
         }
         let limit = if n > BigInt::zero() { "too big" } else { "too small" };
-        Err(Stop { kind: StopKind::Overflow, pos: e.pos, reason: format!("`{e}` is {n}, which is {limit} for Int") })
+        self.stop(StopKind::Overflow, e, format!("`{e}` is {n}, which is {limit} for Int"))
+    }
+
+    fn stop<T>(&self, kind: StopKind, e: &Expr, reason: String) -> Result<T, Stop> {
+        Err(Stop { kind, function: self.f.name.clone(), pos: e.pos, reason })
+    }
+
+    fn call(&mut self, name: &str, args: &[Expr], e: &Expr) -> Result<Value, Stop> {
+        let project = self.project.expect("only code can call functions");
+        let f = project.get(name);
+        let args = args.iter().map(|a| self.eval(a)).collect::<Result<Vec<_>, _>>()?;
+        for r in &f.requires {
+            if !matches!(holds(f, &r.expr, &args, None), Ok(true)) {
+                let got: Vec<String> = f.params.iter().zip(&args).map(|(p, v)| format!("{} = {v}", p.name)).collect();
+                return self.stop(StopKind::NotAllowed, e, format!("`{e}` is not allowed, because `{name}` requires {} and gets {}", r.expr, got.join(", ")));
+            }
+        }
+        Ok(run(project, f, &args)?.value)
     }
 
     fn eval(&mut self, e: &Expr) -> Result<Value, Stop> {
@@ -204,7 +229,7 @@ impl<'a> Env<'a> {
             ExprKind::Arith(op, a, b) => {
                 let (a, b) = (self.number(a)?, self.number(b)?);
                 if matches!(op, Arith::Div | Arith::Rem) && b.is_zero() {
-                    return Err(Stop { kind: StopKind::DivideByZero, pos: e.pos, reason: format!("`{e}` divides by zero") });
+                    return self.stop(StopKind::DivideByZero, e, format!("`{e}` divides by zero"));
                 }
                 // Division goes toward zero, and `%` is what is left over.
                 let n = match op {
@@ -234,6 +259,7 @@ impl<'a> Env<'a> {
             ExprKind::And(a, b) => Value::Bool(self.truth(a)? && self.truth(b)?),
             ExprKind::Or(a, b) => Value::Bool(self.truth(a)? || self.truth(b)?),
             ExprKind::Implies(a, b) => Value::Bool(!self.truth(a)? || self.truth(b)?),
+            ExprKind::Call(name, args) => self.call(name, args, e)?,
         })
     }
 }

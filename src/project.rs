@@ -1,6 +1,6 @@
 //! A project is a folder of `.kav` files. All their functions share one space.
 
-use crate::ast::{Function, Problem};
+use crate::ast::{Problem, Project};
 use crate::{parser, types};
 use std::path::{Path, PathBuf};
 
@@ -11,7 +11,7 @@ pub enum LoadError {
     Code(Vec<Problem>),
 }
 
-pub fn load(folder: &Path) -> Result<Vec<Function>, LoadError> {
+pub fn load(folder: &Path) -> Result<Project, LoadError> {
     if !folder.is_dir() {
         return Err(LoadError::Folder(format!("`{}` is not a folder. Give the folder that holds your .kav files.", folder.display())));
     }
@@ -21,20 +21,17 @@ pub fn load(folder: &Path) -> Result<Vec<Function>, LoadError> {
     if files.is_empty() {
         return Err(LoadError::Folder(format!("There are no .kav files in `{}`.", folder.display())));
     }
-    let (mut functions, mut problems) = (Vec::new(), Vec::new());
+    let (mut project, mut problems) = (Project::default(), Vec::new());
     for path in files {
         let name = path.strip_prefix(folder).unwrap_or(&path).display().to_string();
         let source = std::fs::read_to_string(&path).map_err(|e| LoadError::Folder(format!("Could not read `{name}`: {e}")))?;
-        match parser::parse(&name, &source) {
-            Ok(found) => functions.extend(found),
-            Err(problem) => problems.push(problem),
-        }
+        problems.extend(parser::parse(&name, &source, &mut project).err());
     }
     // With a file missing, more messages would only confuse.
     if problems.is_empty() {
-        problems = types::check(&functions);
+        problems = types::check(&mut project);
     }
-    if problems.is_empty() { Ok(functions) } else { Err(LoadError::Code(problems)) }
+    if problems.is_empty() { Ok(project) } else { Err(LoadError::Code(problems)) }
 }
 
 fn find(folder: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
