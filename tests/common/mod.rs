@@ -1,7 +1,10 @@
 #![allow(dead_code)]
+pub mod random;
+
 use kavach::ast::Function;
 use kavach::check::{Outcome, RuleResult};
 use kavach::interp::Value;
+use kavach::wasm::Program;
 use kavach::{check, parser, types};
 
 /// Parse and type-check, or panic with the messages.
@@ -25,7 +28,8 @@ pub fn mistake(source: &str) -> String {
 }
 
 pub fn results(source: &str) -> Vec<RuleResult> {
-    check::check(&function(source))
+    let f = function(source);
+    check::check(&f, &mut Program::new(std::slice::from_ref(&f))).rules
 }
 
 pub fn words(source: &str) -> Vec<&'static str> {
