@@ -1,0 +1,389 @@
+//! Turns tokens into a program.
+
+use crate::ast::*;
+use crate::lexer::{Tok, lex};
+
+/// Deeper nesting than any readable program needs. The limit means hostile
+/// input gets an error message instead of crashing Kavach.
+const MAX_DEPTH: u32 = 100;
+
+pub fn parse(file: &str, source: &str) -> Result<Vec<Function>, Problem> {
+    let mut p = Parser { file, tokens: lex(file, source)?, at: 0, depth: 0 };
+    let mut functions = Vec::new();
+    p.skip_newlines();
+    while *p.peek() != Tok::End {
+        functions.push(p.function()?);
+        p.skip_newlines();
+    }
+    Ok(functions)
+}
+
+struct Parser<'a> {
+    file: &'a str,
+    tokens: Vec<(Tok, Pos)>,
+    at: usize,
+    depth: u32,
+}
+
+type Parsed<T> = Result<T, Problem>;
+
+fn describe(tok: &Tok) -> String {
+    match tok {
+        Tok::Int(n) => format!("`{n}`"),
+        Tok::Text(t) => format!("the text \"{t}\""),
+        Tok::Name(n) => format!("`{n}`"),
+        Tok::Word(w) | Tok::Sym(w) => format!("`{w}`"),
+        Tok::Newline => "the end of the line".into(),
+        Tok::End => "the end of the file".into(),
+    }
+}
+
+impl Parser<'_> {
+    fn peek(&self) -> &Tok {
+        &self.tokens[self.at].0
+    }
+
+    fn pos(&self) -> Pos {
+        self.tokens[self.at].1
+    }
+
+    fn next(&mut self) -> Tok {
+        let tok = self.tokens[self.at].0.clone();
+        if self.at + 1 < self.tokens.len() {
+            self.at += 1;
+        }
+        tok
+    }
+
+    fn accept(&mut self, tok: Tok) -> bool {
+        let found = *self.peek() == tok;
+        if found {
+            self.next();
+        }
+        found
+    }
+
+    fn skip_newlines(&mut self) {
+        while self.accept(Tok::Newline) {}
+    }
+
+    fn problem<T>(&self, pos: Pos, message: impl Into<String>, fix: impl Into<String>) -> Parsed<T> {
+        Err(Problem {
+            file: self.file.to_string(),
+            line: pos.line,
+            column: pos.col,
+            message: message.into(),
+            fix: fix.into(),
+        })
+    }
+
+    fn expect(&mut self, tok: Tok, fix: &str) -> Parsed<()> {
+        if self.accept(tok.clone()) {
+            return Ok(());
+        }
+        let message = format!("Expected {} but found {}", describe(&tok), describe(self.peek()));
+        self.problem(self.pos(), message, fix)
+    }
+
+    fn name(&mut self, what: &str) -> Parsed<String> {
+        match self.peek().clone() {
+            Tok::Name(name) => {
+                self.next();
+                Ok(name)
+            }
+            Tok::Word(w) => self.problem(
+                self.pos(),
+                format!("`{w}` is a Kavach word, so it cannot be the name of {what}"),
+                "choose another name",
+            ),
+            other => self.problem(
+                self.pos(),
+                format!("Expected the name of {what} but found {}", describe(&other)),
+                "names use letters, digits and `_`, and start with a letter",
+            ),
+        }
+    }
+
+    fn ty(&mut self) -> Parsed<Type> {
+        let pos = self.pos();
+        match self.next() {
+            Tok::Name(n) if n == "Int" => Ok(Type::Int),
+            Tok::Name(n) if n == "Bool" => Ok(Type::Bool),
+            other => self.problem(pos, format!("{} is not a type", describe(&other)), "use `Int` or `Bool`"),
+        }
+    }
+
+    fn function(&mut self) -> Parsed<Function> {
+        let pos = self.pos();
+        if !self.accept(Tok::Word("fn")) {
+            let found = describe(self.peek());
+            return self.problem(pos, format!("Expected a function but found {found}"), "a file contains functions only, and each one starts with `fn`");
+        }
+        let name = self.name("a function")?;
+        self.expect(Tok::Sym("("), "write the inputs in brackets, like `fn add(a: Int, b: Int) -> Int`")?;
+        let mut params = Vec::new();
+        while *self.peek() != Tok::Sym(")") {
+            let pos = self.pos();
+            let name = self.name("an input")?;
+            self.expect(Tok::Sym(":"), "give every input a type, like `amount: Int`")?;
+            params.push(Param { name, ty: self.ty()?, pos });
+            if !self.accept(Tok::Sym(",")) {
+                break;
+            }
+        }
+        self.expect(Tok::Sym(")"), "separate inputs with `,` and close the list with `)`")?;
+        self.expect(Tok::Sym("->"), "say what the function returns, like `-> Int`")?;
+        let returns = self.ty()?;
+
+        let (mut requires, mut ensures) = (Vec::new(), Vec::new());
+        let body = loop {
+            self.skip_newlines();
+            match self.peek() {
+                Tok::Word("requires") if !ensures.is_empty() => {
+                    return self.problem(self.pos(), "`requires` comes after `ensures`", "put every `requires` before the first `ensures`");
+                }
+                Tok::Word("requires") => requires.push(self.rule()?),
+                Tok::Word("ensures") => ensures.push(self.rule()?),
+                Tok::Sym("{") => break Some(self.block()?),
+                _ => break None,
+            }
+        };
+        Ok(Function { name, params, returns, requires, ensures, body, file: self.file.to_string(), pos })
+    }
+
+    fn rule(&mut self) -> Parsed<Rule> {
+        self.next();
+        let mut label = None;
+        if let Tok::Text(text) = self.peek().clone() {
+            if text.trim().is_empty() {
+                return self.problem(self.pos(), "This rule has an empty name", "describe the rule, or remove the quotes");
+            }
+            label = Some(text);
+            self.next();
+            self.expect(Tok::Sym(":"), "put `:` between the rule's name and its formula")?;
+        }
+        let expr = self.expr()?;
+        if !matches!(self.peek(), Tok::Newline | Tok::Sym("{")) {
+            let found = describe(self.peek());
+            return self.problem(self.pos(), format!("This rule should have ended, but {found} follows it"), "put each rule on its own line; join conditions with `and` or `or`");
+        }
+        Ok(Rule { label, expr })
+    }
+
+    fn deeper(&mut self) -> Parsed<()> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return self.problem(self.pos(), "This is nested too deeply", "split it into smaller steps with `let`");
+        }
+        Ok(())
+    }
+
+    fn block(&mut self) -> Parsed<Vec<Stmt>> {
+        self.deeper()?;
+        self.expect(Tok::Sym("{"), "put the code between `{` and `}`")?;
+        let mut stmts = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.accept(Tok::Sym("}")) {
+                self.depth -= 1;
+                return Ok(stmts);
+            }
+            stmts.push(self.stmt()?);
+            if !matches!(self.peek(), Tok::Newline | Tok::Sym("}")) {
+                let found = describe(self.peek());
+                return self.problem(self.pos(), format!("This statement should have ended, but {found} follows it"), "put each statement on its own line");
+            }
+        }
+    }
+
+    fn stmt(&mut self) -> Parsed<Stmt> {
+        let pos = self.pos();
+        match self.peek().clone() {
+            Tok::Word(word @ ("let" | "var")) => {
+                self.next();
+                if *self.peek() == Tok::Name("mut".into()) {
+                    return self.problem(pos, "`let mut` is not used in Kavach", "write `var` for a variable that changes");
+                }
+                let name = self.name("a variable")?;
+                let ty = if self.accept(Tok::Sym(":")) { Some(self.ty()?) } else { None };
+                self.expect(Tok::Sym("="), "give the variable a value, like `let x = 1`")?;
+                Ok(Stmt::Declare { name, mutable: word == "var", ty, value: self.expr()?, pos })
+            }
+            Tok::Word("return") => {
+                self.next();
+                if matches!(self.peek(), Tok::Newline | Tok::Sym("}")) {
+                    return self.problem(pos, "`return` needs a value", "write the value on the same line, like `return total`");
+                }
+                Ok(Stmt::Return { value: self.expr()?, pos })
+            }
+            Tok::Word("if") => self.if_stmt(),
+            Tok::Name(name) => {
+                self.next();
+                self.expect(Tok::Sym("="), "a statement starts with `let`, `var`, `if`, `return` or `name = value`")?;
+                Ok(Stmt::Assign { name, value: self.expr()?, pos })
+            }
+            Tok::Word("requires" | "ensures") => self.problem(pos, "Rules cannot go inside the code", "move this line above the opening `{`"),
+            other => self.problem(pos, format!("A statement cannot start with {}", describe(&other)), "use `let`, `var`, `if`, `return` or `name = value`"),
+        }
+    }
+
+    fn if_stmt(&mut self) -> Parsed<Stmt> {
+        self.deeper()?;
+        let pos = self.pos();
+        self.next();
+        let cond = self.expr()?;
+        if *self.peek() == Tok::Sym("=") {
+            return self.problem(self.pos(), "`=` gives a variable a value; it does not compare", "write `==` to compare");
+        }
+        let then = self.block()?;
+        let otherwise = if self.accept(Tok::Word("else")) {
+            if *self.peek() == Tok::Word("if") { Some(vec![self.if_stmt()?]) } else { Some(self.block()?) }
+        } else {
+            None
+        };
+        self.depth -= 1;
+        Ok(Stmt::If { cond, then, otherwise, pos })
+    }
+
+    // Expressions, weakest first: implies, or, and, not, comparison, + -, * / %, minus sign.
+
+    fn expr(&mut self) -> Parsed<Expr> {
+        self.deeper()?;
+        let left = self.chain(Self::and_expr, |t| (*t == Tok::Word("or")).then_some(()), |_, a, b| ExprKind::Or(a, b))?;
+        let result = if *self.peek() == Tok::Word("implies") {
+            let pos = self.pos();
+            self.next();
+            let right = self.expr()?;
+            Expr { kind: ExprKind::Implies(Box::new(left), Box::new(right)), pos }
+        } else {
+            left
+        };
+        self.depth -= 1;
+        Ok(result)
+    }
+
+    /// One level of operators that group to the left.
+    fn chain<Op>(
+        &mut self,
+        operand: fn(&mut Self) -> Parsed<Expr>,
+        operator: fn(&Tok) -> Option<Op>,
+        build: fn(Op, Box<Expr>, Box<Expr>) -> ExprKind,
+    ) -> Parsed<Expr> {
+        let mut left = operand(self)?;
+        let before = self.depth;
+        while let Some(op) = operator(self.peek()) {
+            self.deeper()?;
+            let pos = self.pos();
+            self.next();
+            let right = operand(self)?;
+            left = Expr { kind: build(op, Box::new(left), Box::new(right)), pos };
+        }
+        self.depth = before;
+        Ok(left)
+    }
+
+    fn and_expr(&mut self) -> Parsed<Expr> {
+        self.chain(Self::not_expr, |t| (*t == Tok::Word("and")).then_some(()), |_, a, b| ExprKind::And(a, b))
+    }
+
+    fn not_expr(&mut self) -> Parsed<Expr> {
+        let pos = self.pos();
+        if self.accept(Tok::Word("not")) {
+            self.deeper()?;
+            let inner = self.not_expr()?;
+            self.depth -= 1;
+            return Ok(Expr { kind: ExprKind::Not(Box::new(inner)), pos });
+        }
+        self.comparison()
+    }
+
+    fn comparison(&mut self) -> Parsed<Expr> {
+        let first = self.sum()?;
+        let pos = self.pos();
+        let mut rest: Vec<(Cmp, Expr)> = Vec::new();
+        loop {
+            let op = match self.peek() {
+                Tok::Sym("==") => Cmp::Eq,
+                Tok::Sym("!=") => Cmp::Ne,
+                Tok::Sym("<") => Cmp::Lt,
+                Tok::Sym("<=") => Cmp::Le,
+                Tok::Sym(">") => Cmp::Gt,
+                Tok::Sym(">=") => Cmp::Ge,
+                _ => break,
+            };
+            let rising = |c: &Cmp| matches!(c, Cmp::Lt | Cmp::Le);
+            let falling = |c: &Cmp| matches!(c, Cmp::Gt | Cmp::Ge);
+            if let Some((last, _)) = rest.last()
+                && !(rising(last) && rising(&op) || falling(last) && falling(&op))
+            {
+                return self.problem(self.pos(), format!("`{last}` and `{op}` cannot be chained"), "only ranges like `0 <= x <= 10` can be chained; otherwise join two comparisons with `and`");
+            }
+            self.next();
+            rest.push((op, self.sum()?));
+        }
+        if rest.is_empty() {
+            return Ok(first);
+        }
+        Ok(Expr { kind: ExprKind::Compare(Box::new(first), rest), pos })
+    }
+
+    fn sum(&mut self) -> Parsed<Expr> {
+        let operator = |t: &Tok| match t {
+            Tok::Sym("+") => Some(Arith::Add),
+            Tok::Sym("-") => Some(Arith::Sub),
+            _ => None,
+        };
+        self.chain(Self::product, operator, ExprKind::Arith)
+    }
+
+    fn product(&mut self) -> Parsed<Expr> {
+        let operator = |t: &Tok| match t {
+            Tok::Sym("*") => Some(Arith::Mul),
+            Tok::Sym("/") => Some(Arith::Div),
+            Tok::Sym("%") => Some(Arith::Rem),
+            _ => None,
+        };
+        self.chain(Self::unary, operator, ExprKind::Arith)
+    }
+
+    fn unary(&mut self) -> Parsed<Expr> {
+        let pos = self.pos();
+        if !self.accept(Tok::Sym("-")) {
+            return self.atom();
+        }
+        // `-5` is one number, so the smallest Int can be written down.
+        if let Tok::Int(n) = self.peek().clone() {
+            self.next();
+            return Ok(Expr { kind: ExprKind::Int(-n), pos });
+        }
+        self.deeper()?;
+        let inner = self.unary()?;
+        self.depth -= 1;
+        Ok(Expr { kind: ExprKind::Neg(Box::new(inner)), pos })
+    }
+
+    fn atom(&mut self) -> Parsed<Expr> {
+        let pos = self.pos();
+        let kind = match self.next() {
+            Tok::Int(n) => ExprKind::Int(n),
+            Tok::Word("true") => ExprKind::Bool(true),
+            Tok::Word("false") => ExprKind::Bool(false),
+            Tok::Word("result") => ExprKind::Result,
+            Tok::Name(name) => {
+                if *self.peek() == Tok::Sym("(") {
+                    return self.problem(pos, format!("`{name}(...)` calls a function, and this version of Kavach has no calls yet"), "write the calculation here instead");
+                }
+                ExprKind::Name(name)
+            }
+            Tok::Sym("(") => {
+                let inner = self.expr()?;
+                self.expect(Tok::Sym(")"), "close the bracket with `)`")?;
+                return Ok(inner);
+            }
+            other => {
+                return self.problem(pos, format!("Expected a value but found {}", describe(&other)), "write a number, a name, `true`, `false` or a calculation");
+            }
+        };
+        Ok(Expr { kind, pos })
+    }
+}

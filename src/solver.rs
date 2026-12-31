@@ -1,0 +1,450 @@
+//! Translates a function and its rules into questions for Z3.
+//!
+//! Every question has the form "is there an allowed input that breaks this?".
+//! "No" means proved. Anything else, including silence, never means proved.
+
+use crate::ast::*;
+use crate::interp::Value;
+use num_bigint::BigInt;
+use num_traits::Signed;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Answer {
+    /// No allowed input breaks it.
+    Holds,
+    /// Z3 believes this input breaks it. It must be run to be sure.
+    Suspect(Vec<Value>),
+    /// No answer, and why.
+    Unknown(String),
+}
+
+pub struct Answers {
+    /// `Holds` here means that no input at all satisfies `requires`.
+    pub impossible: Answer,
+    /// The rules in `requires` can always be worked out.
+    pub requires_clear: Answer,
+    /// The function never stops with an error.
+    pub safe: Answer,
+    /// One answer for each `ensures`, assuming the function did not stop.
+    pub ensures: Vec<Answer>,
+}
+
+/// Z3 counts its own work, so the same question gets the same answer on a
+/// fast or a slow computer. The clock is only a backstop.
+const WORK_LIMIT: u32 = 20_000_000;
+const TIME_LIMIT: Duration = Duration::from_secs(30);
+
+pub fn ask(f: &Function) -> Answers {
+    let question = Translation::new(f);
+    let mut z3 = Z3::start(&question.setup);
+    let requires = and(&question.requires);
+    let safe = and(&question.safe);
+    let answers = Answers {
+        requires_clear: z3.ask(f, &[], &and(&question.requires_clear)),
+        impossible: z3.ask(f, &[&requires], "false"),
+        safe: z3.ask(f, &[&requires], &safe),
+        ensures: question.ensures.iter().map(|rule| z3.ask(f, &[&requires, &safe], rule)).collect(),
+    };
+    if let Ok(z3) = &mut z3.0 {
+        z3.stop();
+    }
+    answers
+}
+
+/// Is there any input that satisfies this contract's `requires`?
+pub fn requires_impossible(f: &Function) -> bool {
+    let only_contract = Function { body: None, ensures: Vec::new(), ..f.clone() };
+    ask(&only_contract).impossible == Answer::Holds
+}
+
+fn and(terms: &[String]) -> String {
+    match terms {
+        [] => "true".into(),
+        [one] => one.clone(),
+        many => format!("(and {})", many.join(" ")),
+    }
+}
+
+// ---------------------------------------------------------------- translation
+
+#[derive(Default)]
+struct Translation {
+    setup: String,
+    requires: Vec<String>,
+    requires_clear: Vec<String>,
+    safe: Vec<String>,
+    ensures: Vec<String>,
+    returns: Vec<(String, String)>,
+    count: usize,
+}
+
+#[derive(Clone)]
+struct State {
+    vars: Vec<(String, Type, String)>,
+    /// When this point in the code is reached.
+    reached: String,
+}
+
+/// Where an expression sits, which decides what can go wrong in it.
+struct Context<'a> {
+    vars: &'a [(String, Type, String)],
+    result: Option<&'a str>,
+    /// In code, results must fit in Int. In rules, numbers have no limit.
+    code: bool,
+}
+
+impl Translation {
+    fn new(f: &Function) -> Self {
+        let mut t = Translation::default();
+        t.setup.push_str(
+            "(define-fun quot ((a Int) (b Int)) Int (ite (>= a 0) (div a b) (- (div (- a) b))))\n\
+             (define-fun left_over ((a Int) (b Int)) Int (- a (* b (quot a b))))\n",
+        );
+        let mut vars = Vec::new();
+        for p in &f.params {
+            let name = format!("in_{}", p.name);
+            t.setup.push_str(&format!("(declare-const {name} {})\n", p.ty));
+            if p.ty == Type::Int {
+                t.setup.push_str(&format!("(assert {})\n", fits(&name)));
+            }
+            vars.push((p.name.clone(), p.ty, name));
+        }
+        for rule in &f.requires {
+            // A rule is only worked out when the ones before it hold.
+            let earlier = and(&t.requires);
+            let mut clear = Vec::new();
+            let term = t.expr(&rule.expr, &Context { vars: &vars, result: None, code: false }, &earlier, &mut clear);
+            t.requires.push(term);
+            t.requires_clear.extend(clear);
+        }
+        let Some(body) = &f.body else { return t };
+        let after = t.block(body, State { vars: vars.clone(), reached: "true".into() });
+        debug_assert!(after.is_none(), "the type checker makes every path return");
+        let (_, mut result) = t.returns.pop().expect("at least one return");
+        for (when, value) in std::mem::take(&mut t.returns).into_iter().rev() {
+            result = format!("(ite {when} {value} {result})");
+        }
+        let result = t.define(f.returns, result);
+        for rule in &f.ensures {
+            let mut needs = Vec::new();
+            let term = t.expr(&rule.expr, &Context { vars: &vars, result: Some(&result), code: false }, "true", &mut needs);
+            needs.push(term);
+            t.ensures.push(and(&needs));
+        }
+        t
+    }
+
+    /// Give a term a name, so that using it twice does not write it out twice.
+    fn define(&mut self, ty: Type, term: String) -> String {
+        self.count += 1;
+        let name = format!("t{}", self.count);
+        self.setup.push_str(&format!("(define-fun {name} () {ty} {term})\n"));
+        name
+    }
+
+    /// Returns the state after the block, or `None` if every path returned.
+    fn block(&mut self, stmts: &[Stmt], mut state: State) -> Option<State> {
+        let outer = state.vars.len();
+        for stmt in stmts {
+            match stmt {
+                Stmt::Declare { name, value, .. } => {
+                    let ty = type_of(value, &state.vars);
+                    let term = self.code(value, &state);
+                    let term = self.define(ty, term);
+                    state.vars.push((name.clone(), ty, term));
+                }
+                Stmt::Assign { name, value, .. } => {
+                    let term = self.code(value, &state);
+                    let slot = state.vars.iter().position(|(n, ..)| n == name).expect("checked name");
+                    state.vars[slot].2 = self.define(state.vars[slot].1, term);
+                }
+                Stmt::Return { value, .. } => {
+                    let term = self.code(value, &state);
+                    self.returns.push((state.reached, term));
+                    return None;
+                }
+                Stmt::If { cond, then, otherwise, .. } => {
+                    let cond = self.code(cond, &state);
+                    let cond = self.define(Type::Bool, cond);
+                    let yes = self.define(Type::Bool, format!("(and {} {cond})", state.reached));
+                    let no = self.define(Type::Bool, format!("(and {} (not {cond}))", state.reached));
+                    let a = self.block(then, State { reached: yes, ..state.clone() });
+                    let b = State { reached: no, ..state.clone() };
+                    let b = match otherwise {
+                        Some(block) => self.block(block, b),
+                        None => Some(b),
+                    };
+                    state = match (a, b) {
+                        (None, None) => return None,
+                        (Some(one), None) | (None, Some(one)) => one,
+                        (Some(a), Some(b)) => {
+                            let mut vars = Vec::new();
+                            for ((name, ty, x), (_, _, y)) in a.vars.into_iter().zip(b.vars) {
+                                let term = if x == y { x } else { self.define(ty, format!("(ite {cond} {x} {y})")) };
+                                vars.push((name, ty, term));
+                            }
+                            State { vars, reached: self.define(Type::Bool, format!("(or {} {})", a.reached, b.reached)) }
+                        }
+                    };
+                }
+            }
+        }
+        state.vars.truncate(outer);
+        Some(state)
+    }
+
+    fn code(&mut self, e: &Expr, state: &State) -> String {
+        let mut needs = Vec::new();
+        let term = self.expr(e, &Context { vars: &state.vars, result: None, code: true }, &state.reached, &mut needs);
+        self.safe.extend(needs);
+        term
+    }
+
+    /// Translate an expression. Anything that must be true for it to be worked
+    /// out safely is added to `needs`, on the condition that it is reached.
+    fn expr(&mut self, e: &Expr, cx: &Context, reached: &str, needs: &mut Vec<String>) -> String {
+        let need = |needs: &mut Vec<String>, what: String| needs.push(format!("(=> {reached} {what})"));
+        match &e.kind {
+            ExprKind::Int(n) => number(n),
+            ExprKind::Bool(b) => b.to_string(),
+            ExprKind::Name(name) => cx.vars.iter().find(|(n, ..)| n == name).expect("checked name").2.clone(),
+            ExprKind::Result => cx.result.expect("`result` is only used in `ensures`").to_string(),
+            ExprKind::Not(a) => format!("(not {})", self.expr(a, cx, reached, needs)),
+            ExprKind::Neg(a) => {
+                let a = self.expr(a, cx, reached, needs);
+                let term = self.define(Type::Int, format!("(- {a})"));
+                if cx.code {
+                    need(needs, fits(&term));
+                }
+                term
+            }
+            ExprKind::Arith(op, a, b) => {
+                let a = self.expr(a, cx, reached, needs);
+                let b = self.expr(b, cx, reached, needs);
+                if matches!(op, Arith::Div | Arith::Rem) {
+                    need(needs, format!("(not (= {b} 0))"));
+                }
+                let name = match op {
+                    Arith::Add => "+",
+                    Arith::Sub => "-",
+                    Arith::Mul => "*",
+                    Arith::Div => "quot",
+                    Arith::Rem => "left_over",
+                };
+                let term = self.define(Type::Int, format!("({name} {a} {b})"));
+                if cx.code {
+                    need(needs, fits(&term));
+                }
+                term
+            }
+            ExprKind::Compare(first, rest) => {
+                let mut left = self.expr(first, cx, reached, needs);
+                let mut links = Vec::new();
+                for (op, right) in rest {
+                    let right = self.expr(right, cx, reached, needs);
+                    links.push(match op {
+                        Cmp::Eq => format!("(= {left} {right})"),
+                        Cmp::Ne => format!("(not (= {left} {right}))"),
+                        other => format!("({other} {left} {right})"),
+                    });
+                    left = right;
+                }
+                and(&links)
+            }
+            // The right side is only worked out when the left does not decide.
+            ExprKind::And(a, b) | ExprKind::Or(a, b) | ExprKind::Implies(a, b) => {
+                let a = self.expr(a, cx, reached, needs);
+                let a = self.define(Type::Bool, a);
+                let (name, goes_on) = match e.kind {
+                    ExprKind::And(..) => ("and", a.clone()),
+                    ExprKind::Or(..) => ("or", format!("(not {a})")),
+                    _ => ("=>", a.clone()),
+                };
+                let b = self.expr(b, cx, &format!("(and {reached} {goes_on})"), needs);
+                format!("({name} {a} {b})")
+            }
+        }
+    }
+}
+
+fn type_of(e: &Expr, vars: &[(String, Type, String)]) -> Type {
+    match &e.kind {
+        ExprKind::Int(_) | ExprKind::Neg(_) | ExprKind::Arith(..) => Type::Int,
+        ExprKind::Name(name) => vars.iter().find(|(n, ..)| n == name).expect("checked name").1,
+        ExprKind::Result => unreachable!("not allowed in code"),
+        _ => Type::Bool,
+    }
+}
+
+fn number(n: &BigInt) -> String {
+    if n.is_negative() { format!("(- {})", n.magnitude()) } else { n.to_string() }
+}
+
+fn fits(term: &str) -> String {
+    format!("(<= {} {term} {})", number(&i64::MIN.into()), number(&i64::MAX.into()))
+}
+
+// -------------------------------------------------------------------- process
+
+/// A running Z3, or the reason there is none.
+struct Z3(Result<Process, String>);
+
+struct Process {
+    child: Child,
+    stdin: ChildStdin,
+    lines: Receiver<String>,
+    time_limit: Duration,
+}
+
+impl Z3 {
+    fn start(setup: &str) -> Z3 {
+        Z3(Process::start(Command::new("z3").args(["-in", "-smt2"]), TIME_LIMIT).and_then(|mut p| {
+            p.tell(&format!("(set-option :rlimit {WORK_LIMIT})\n{setup}"))?;
+            Ok(p)
+        }))
+    }
+
+    /// Given the facts, can the goal be false?
+    fn ask(&mut self, f: &Function, facts: &[&str], goal: &str) -> Answer {
+        let answer = match &mut self.0 {
+            Err(why) => return Answer::Unknown(why.clone()),
+            Ok(z3) => z3.ask(f, facts, goal),
+        };
+        answer.unwrap_or_else(|why| {
+            // After a crash or a timeout, nothing more can be asked.
+            self.0 = Err(why.clone());
+            Answer::Unknown(why)
+        })
+    }
+}
+
+impl Process {
+    fn start(command: &mut Command, time_limit: Duration) -> Result<Process, String> {
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => "Z3 is not installed".to_string(),
+                _ => format!("Z3 could not start: {e}"),
+            })?;
+        let stdin = child.stdin.take().expect("piped");
+        let stdout = BufReader::new(child.stdout.take().expect("piped"));
+        let (tx, lines) = channel();
+        std::thread::spawn(move || {
+            for line in stdout.lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Process { child, stdin, lines, time_limit })
+    }
+
+    /// Send commands that Z3 should accept without a word.
+    fn tell(&mut self, commands: &str) -> Result<(), String> {
+        self.send(commands, false).map(|_| ())
+    }
+
+    /// Send a question and collect everything Z3 says back.
+    fn hear(&mut self, commands: &str) -> Result<String, String> {
+        self.send(commands, true)
+    }
+
+    fn send(&mut self, commands: &str, reply_expected: bool) -> Result<String, String> {
+        const END: &str = "kavach-end-of-reply";
+        writeln!(self.stdin, "{commands}\n(echo \"{END}\")")
+            .and_then(|_| self.stdin.flush())
+            .map_err(|_| "Z3 crashed".to_string())?;
+        let deadline = Instant::now() + self.time_limit;
+        let mut reply = Vec::new();
+        loop {
+            match self.lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(line) if line == END => return Ok(reply.join("\n")),
+                Ok(line) if reply_expected => reply.push(line),
+                Ok(line) => {
+                    self.stop();
+                    return Err(format!("Z3 gave an unexpected reply: {line}"));
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    self.stop();
+                    return Err(format!("Z3 gave no answer within {} seconds", self.time_limit.as_secs_f32()));
+                }
+                Err(RecvTimeoutError::Disconnected) => return Err("Z3 crashed".into()),
+            }
+        }
+    }
+
+    fn ask(&mut self, f: &Function, facts: &[&str], goal: &str) -> Result<Answer, String> {
+        let facts: String = facts.iter().map(|t| format!("(assert {t})\n")).collect();
+        self.tell(&format!("(push)\n{facts}(assert (not {goal}))"))?;
+        let reply = self.hear("(check-sat)")?;
+        let answer = match reply.as_str() {
+            "unsat" => Answer::Holds,
+            "sat" if f.params.is_empty() => Answer::Suspect(Vec::new()),
+            "sat" => {
+                let names: Vec<String> = f.params.iter().map(|p| format!("in_{}", p.name)).collect();
+                let model = self.hear(&format!("(get-value ({}))", names.join(" ")))?;
+                match read_model(&model, f) {
+                    Some(input) => Answer::Suspect(input),
+                    None => Answer::Unknown(format!("Z3 gave a reply Kavach could not read: {model}")),
+                }
+            }
+            "unknown" => Answer::Unknown("Z3 could not decide within its work limit".into()),
+            other => Answer::Unknown(format!("Z3 gave an unexpected reply: {other}")),
+        };
+        self.tell("(pop)")?;
+        Ok(answer)
+    }
+
+    fn stop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Read `((in_a 5) (in_b (- 3)))` in the order of the function's inputs.
+fn read_model(text: &str, f: &Function) -> Option<Vec<Value>> {
+    let spaced = text.replace('(', " ").replace(')', " ");
+    let mut words = spaced.split_whitespace().peekable();
+    let mut input = Vec::new();
+    for p in &f.params {
+        if words.next()? != format!("in_{}", p.name) {
+            return None;
+        }
+        let mut word = words.next()?;
+        let negative = word == "-";
+        if negative {
+            word = words.next()?;
+        }
+        input.push(match p.ty {
+            Type::Bool => Value::Bool(word.parse().ok()?),
+            Type::Int => {
+                let n: BigInt = word.parse().ok()?;
+                Value::Int(if negative { -n } else { n })
+            }
+        });
+    }
+    words.next().is_none().then_some(input)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `cat` only repeats what it is told, and `sleep` stays silent. Both must
+    /// end as an error, never as an answer.
+    #[test]
+    fn silence_and_nonsense_are_errors() {
+        let limit = Duration::from_millis(200);
+        let mut echo = Process::start(&mut Command::new("cat"), limit).unwrap();
+        assert!(echo.tell("(push)").unwrap_err().contains("unexpected reply: (push)"));
+        let mut silent = Process::start(Command::new("sleep").arg("5"), limit).unwrap();
+        assert!(silent.hear("(check-sat)").unwrap_err().contains("no answer within"));
+    }
+}
