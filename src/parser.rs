@@ -19,6 +19,15 @@ pub fn parse(file: &str, source: &str, project: &mut Project) -> Result<(), Prob
     Ok(())
 }
 
+/// Read one value on its own, such as an input on the command line.
+pub fn parse_value(text: &str) -> Result<Expr, Problem> {
+    let mut p = Parser { file: "input", tokens: lex("input", text)?, at: 0, depth: 0 };
+    let value = p.expr()?;
+    p.skip_newlines();
+    p.expect(Tok::End, "give one value")?;
+    Ok(value)
+}
+
 struct Parser<'a> {
     file: &'a str,
     tokens: Vec<(Tok, Pos)>,
@@ -31,6 +40,7 @@ type Parsed<T> = Result<T, Problem>;
 fn describe(tok: &Tok) -> String {
     match tok {
         Tok::Int(n) => format!("`{n}`"),
+        Tok::Decimal(units, places) => format!("`{}`", show_decimal(units, *places)),
         Tok::Text(t) => format!("the text \"{t}\""),
         Tok::Name(n) => format!("`{n}`"),
         Tok::Word(w) | Tok::Sym(w) => format!("`{w}`"),
@@ -110,8 +120,41 @@ impl Parser<'_> {
         match self.next() {
             Tok::Name(n) if n == "Int" => Ok(Type::Int),
             Tok::Name(n) if n == "Bool" => Ok(Type::Bool),
-            other => self.problem(pos, format!("{} is not a type", describe(&other)), "use `Int` or `Bool`"),
+            Tok::Name(n) if n == "Decimal" => {
+                self.expect(Tok::Sym("("), "say how many digits follow the point, like `Decimal(2)`")?;
+                let places = self.places()?;
+                self.expect(Tok::Sym(")"), "write it like `Decimal(2)`")?;
+                Ok(Type::number(places))
+            }
+            other => self.problem(pos, format!("{} is not a type", describe(&other)), "use `Int`, `Decimal(2)` or `Bool`"),
         }
+    }
+
+    fn places(&mut self) -> Parsed<u32> {
+        let pos = self.pos();
+        match self.next() {
+            Tok::Int(n) if n <= MAX_PLACES.into() => Ok(n.try_into().expect("small")),
+            other => self.problem(pos, format!("Expected a number of places but found {}", describe(&other)), format!("use a number from 0 to {MAX_PLACES}")),
+        }
+    }
+
+    /// `round(x, places, mode)`, after the word `round`.
+    fn round(&mut self) -> Parsed<ExprKind> {
+        const HOW: &str = "write it like `round(x, 2, half_up)`";
+        self.expect(Tok::Sym("("), HOW)?;
+        let value = self.expr()?;
+        self.expect(Tok::Sym(","), HOW)?;
+        let places = self.places()?;
+        self.expect(Tok::Sym(","), "say how to round: `down`, `half_up` or `half_even`")?;
+        let pos = self.pos();
+        let mode = match self.next() {
+            Tok::Name(n) if n == "down" => Rounding::Down,
+            Tok::Name(n) if n == "half_up" => Rounding::HalfUp,
+            Tok::Name(n) if n == "half_even" => Rounding::HalfEven,
+            other => return self.problem(pos, format!("{} is not a way to round", describe(&other)), "use `down`, `half_up` or `half_even`"),
+        };
+        self.expect(Tok::Sym(")"), HOW)?;
+        Ok(ExprKind::Round(Box::new(value), places, mode))
     }
 
     fn function(&mut self) -> Parsed<Function> {
@@ -361,6 +404,10 @@ impl Parser<'_> {
             self.next();
             return Ok(Expr::new(ExprKind::Int(-n), pos));
         }
+        if let Tok::Decimal(units, places) = self.peek().clone() {
+            self.next();
+            return Ok(Expr::new(ExprKind::Decimal(-units, places), pos));
+        }
         self.deeper()?;
         let inner = self.unary()?;
         self.depth -= 1;
@@ -371,6 +418,8 @@ impl Parser<'_> {
         let pos = self.pos();
         let kind = match self.next() {
             Tok::Int(n) => ExprKind::Int(n),
+            Tok::Decimal(units, places) => ExprKind::Decimal(units, places),
+            Tok::Word("round") => self.round()?,
             Tok::Word("true") => ExprKind::Bool(true),
             Tok::Word("false") => ExprKind::Bool(false),
             Tok::Word("result") => ExprKind::Result,

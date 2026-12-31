@@ -4,8 +4,8 @@
 //! through small helper functions that check first. When something goes wrong,
 //! the program writes down what and where, and then stops.
 
-use crate::ast::{self, Arith, Cmp, Expr, ExprKind, Function, Pos, Project, Stmt, Type};
-use crate::interp::{StopKind, Value};
+use crate::ast::{self, Arith, Cmp, Expr, ExprKind, Function, Pos, Project, Rounding, Stmt, Type};
+use crate::interp::{StopKind, Value, scales};
 use num_traits::ToPrimitive;
 use std::collections::HashMap;
 use wasm_encoder::{
@@ -27,7 +27,12 @@ const SUB: u32 = 2;
 const MUL: u32 = 3;
 const DIV: u32 = 4;
 const REM: u32 = 5;
-const HELPERS: u32 = 6;
+const NOT_ZERO: u32 = 6;
+/// Then one for each way to round.
+const ROUND_DOWN: u32 = 7;
+const ROUND_HALF_UP: u32 = 8;
+const ROUND_HALF_EVEN: u32 = 9;
+const HELPERS: u32 = 10;
 
 /// A compiled program. When it stops, it gives a number that stands for a
 /// place in the source, and `places` says which.
@@ -45,14 +50,21 @@ pub fn compile(project: &Project) -> Binary {
     let mut exports = ExportSection::new();
     let mut code = CodeSection::new();
 
-    // Types 0 and 1 are shared by the helpers; each user function has its own.
+    // Types 0 to 2 are shared by the helpers; each user function has its own.
     types.ty().function([ValType::I32; 2], []);
     types.ty().function([ValType::I64, ValType::I64, ValType::I32], [ValType::I64]);
+    types.ty().function([ValType::I64, ValType::I32], [ValType::I64]);
     declared.function(0);
     code.function(&stop_helper());
     for helper in [add_helper(), sub_helper(), mul_helper(), div_helper(), rem_helper()] {
         declared.function(1);
         code.function(&helper);
+    }
+    declared.function(2);
+    code.function(&not_zero_helper());
+    for mode in [Rounding::Down, Rounding::HalfUp, Rounding::HalfEven] {
+        declared.function(1);
+        code.function(&round_helper(mode));
     }
     let compiled: Vec<&Function> = functions.iter().filter(|f| f.body.is_some()).collect();
     let numbers = compiled.iter().enumerate().map(|(i, f)| (f.name.as_str(), HELPERS + i as u32)).collect();
@@ -60,7 +72,7 @@ pub fn compile(project: &Project) -> Binary {
     for (i, f) in compiled.into_iter().enumerate() {
         let i = i as u32;
         types.ty().function(f.params.iter().map(|p| wasm_type(&p.ty)), [wasm_type(&f.returns)]);
-        declared.function(2 + i);
+        declared.function(3 + i);
         exports.export(&f.name, ExportKind::Func, HELPERS + i);
         code.function(&function(f, &numbers, &mut places));
     }
@@ -78,7 +90,7 @@ pub fn compile(project: &Project) -> Binary {
 
 fn wasm_type(ty: &Type) -> ValType {
     match ty {
-        Type::Int => ValType::I64,
+        Type::Int | Type::Decimal(_) => ValType::I64,
         Type::Bool => ValType::I32,
     }
 }
@@ -169,6 +181,53 @@ fn rem_helper() -> wasm_encoder::Function {
     f
 }
 
+/// not_zero(n, place): give n back, or stop.
+fn not_zero_helper() -> wasm_encoder::Function {
+    let mut f = wasm_encoder::Function::new([]);
+    let mut c = f.instructions();
+    c.local_get(0).i64_eqz().if_(BlockType::Empty).i32_const(DIVIDE_BY_ZERO).local_get(1).call(STOP).end();
+    c.local_get(0).end();
+    f
+}
+
+/// Divide and round once. The bottom is not zero.
+fn round_helper(mode: Rounding) -> wasm_encoder::Function {
+    const LEFT: u32 = 4;
+    const SIZE: u32 = 5;
+    let mut f = wasm_encoder::Function::new([(3, ValType::I64)]);
+    let mut c = f.instructions();
+    c.local_get(A).local_get(B).local_get(PLACE).call(DIV).local_set(ANSWER);
+    if mode != Rounding::Down {
+        // Work with -|left over| and -|bottom|, because the smallest number has
+        // no positive twin. The comparison is half <= left over, both negated.
+        let negated_size = |c: &mut InstructionSink, from: u32, to: u32| {
+            c.i64_const(0).local_get(from).i64_sub().local_get(from);
+            c.local_get(from).i64_const(0).i64_gt_s().select().local_set(to);
+        };
+        c.local_get(A).local_get(B).i64_rem_s().local_set(LEFT);
+        negated_size(&mut c, LEFT, LEFT);
+        negated_size(&mut c, B, SIZE);
+        let rest = |c: &mut InstructionSink| {
+            c.local_get(LEFT).local_get(SIZE).local_get(LEFT).i64_sub();
+        };
+        rest(&mut c);
+        if mode == Rounding::HalfUp {
+            c.i64_le_s();
+        } else {
+            c.i64_lt_s();
+            rest(&mut c);
+            c.i64_eq().local_get(ANSWER).i64_const(1).i64_and().i64_const(0).i64_ne().i32_and().i32_or();
+        }
+        c.if_(BlockType::Empty);
+        // Away from zero: up if the signs are the same, down if they differ.
+        c.local_get(ANSWER).i64_const(1).i64_const(-1);
+        c.local_get(A).local_get(B).i64_xor().i64_const(0).i64_ge_s().select();
+        c.i64_add().local_set(ANSWER).end();
+    }
+    c.local_get(ANSWER).end();
+    f
+}
+
 // ------------------------------------------------------------------ functions
 
 fn function(f: &Function, numbers: &HashMap<&str, u32>, places: &mut Vec<(String, Pos)>) -> wasm_encoder::Function {
@@ -250,6 +309,14 @@ impl Writer<'_> {
             ExprKind::Int(n) => {
                 self.sink().i64_const(n.to_i64().expect("the type checker made sure it fits"));
             }
+            ExprKind::Decimal(units, _) => {
+                self.sink().i64_const(units.to_i64().expect("the type checker made sure it fits"));
+            }
+            ExprKind::Widen(a) => {
+                self.expr(a);
+                self.scale(e.ty.places().expect("a number") - a.ty.places().expect("a number"), e.pos);
+            }
+            ExprKind::Round(value, places, mode) => self.round(value, *places, *mode, e.pos),
             ExprKind::Bool(b) => {
                 self.sink().i32_const(*b as i32);
             }
@@ -322,6 +389,42 @@ impl Writer<'_> {
         }
     }
 
+    /// Multiply the number on the stack by ten this many times.
+    fn scale(&mut self, times: u32, pos: Pos) {
+        if times > 0 {
+            self.sink().i64_const(10i64.pow(times));
+            self.helper(MUL, pos);
+        }
+    }
+
+    /// The same steps, in the same order, as in the interpreter.
+    fn round(&mut self, value: &Expr, places: u32, mode: Rounding, pos: Pos) {
+        if let ExprKind::Arith(Arith::Div, a, b) = &value.kind {
+            let (top, bottom) = (self.local(&Type::Int), self.local(&Type::Int));
+            self.expr(a);
+            self.sink().local_set(top);
+            self.expr(b);
+            self.helper(NOT_ZERO, value.pos);
+            self.sink().local_set(bottom);
+            let (up, down) = scales(a.ty.places().expect("a number"), b.ty.places().expect("a number"), places);
+            self.sink().local_get(top);
+            self.scale(up, pos);
+            self.sink().local_get(bottom);
+            self.scale(down, pos);
+        } else {
+            let (up, down) = scales(value.ty.places().expect("a number"), 0, places);
+            self.expr(value);
+            self.scale(up, pos);
+            self.sink().i64_const(10i64.pow(down));
+        }
+        let helper = match mode {
+            Rounding::Down => ROUND_DOWN,
+            Rounding::HalfUp => ROUND_HALF_UP,
+            Rounding::HalfEven => ROUND_HALF_EVEN,
+        };
+        self.helper(helper, pos);
+    }
+
     fn helper(&mut self, helper: u32, pos: Pos) {
         self.places.push((self.f.name.clone(), pos));
         let place = self.places.len() as i32 - 1;
@@ -331,12 +434,12 @@ impl Writer<'_> {
     fn compare(&mut self, op: Cmp, ty: &Type) {
         let mut c = self.sink();
         match (op, ty) {
-            (Cmp::Eq, Type::Int) => c.i64_eq(),
-            (Cmp::Ne, Type::Int) => c.i64_ne(),
-            (Cmp::Lt, Type::Int) => c.i64_lt_s(),
-            (Cmp::Le, Type::Int) => c.i64_le_s(),
-            (Cmp::Gt, Type::Int) => c.i64_gt_s(),
-            (Cmp::Ge, Type::Int) => c.i64_ge_s(),
+            (Cmp::Eq, Type::Int | Type::Decimal(_)) => c.i64_eq(),
+            (Cmp::Ne, Type::Int | Type::Decimal(_)) => c.i64_ne(),
+            (Cmp::Lt, Type::Int | Type::Decimal(_)) => c.i64_lt_s(),
+            (Cmp::Le, Type::Int | Type::Decimal(_)) => c.i64_le_s(),
+            (Cmp::Gt, Type::Int | Type::Decimal(_)) => c.i64_gt_s(),
+            (Cmp::Ge, Type::Int | Type::Decimal(_)) => c.i64_ge_s(),
             (Cmp::Eq, Type::Bool) => c.i32_eq(),
             (Cmp::Ne, Type::Bool) => c.i32_ne(),
             _ => unreachable!("true and false have no order"),
@@ -410,7 +513,7 @@ impl Loaded {
         let args: Vec<wasmi::Val> = args
             .iter()
             .map(|v| match v {
-                Value::Int(n) => Ok(wasmi::Val::I64(n.to_i64().ok_or("an input does not fit in Int")?)),
+                Value::Int(n) | Value::Decimal(n, _) => Ok(wasmi::Val::I64(n.to_i64().ok_or("an input is too big to store")?)),
                 Value::Bool(b) => Ok(wasmi::Val::I32(*b as i32)),
             })
             .collect::<Result<_, &str>>()?;
@@ -427,6 +530,7 @@ impl Loaded {
             return Ok(Ending::Stopped(kind, function.clone(), *pos));
         }
         match (&out[0], &f.returns) {
+            (wasmi::Val::I64(n), Type::Decimal(places)) => Ok(Ending::Returned(Value::Decimal((*n).into(), *places))),
             (wasmi::Val::I64(n), Type::Int) => Ok(Ending::Returned(Value::Int((*n).into()))),
             (wasmi::Val::I32(b @ (0 | 1)), Type::Bool) => Ok(Ending::Returned(Value::Bool(*b == 1))),
             (other, ty) => Err(format!("the compiled program returned {other:?}, which is not {ty}")),

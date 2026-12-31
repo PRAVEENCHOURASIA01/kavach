@@ -3,19 +3,41 @@
 
 use crate::ast::*;
 use num_bigint::BigInt;
-use num_traits::{ToPrimitive, Zero};
+use num_traits::{Signed, ToPrimitive, Zero};
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Value {
     Int(BigInt),
+    /// 1.50 is 150 units with 2 places.
+    Decimal(BigInt, u32),
     Bool(bool),
+}
+
+impl Value {
+    /// The number this many units stand for, when each unit is the last of `places` digits.
+    pub fn number(units: BigInt, places: u32) -> Value {
+        if places == 0 { Value::Int(units) } else { Value::Decimal(units, places) }
+    }
+
+    pub fn units(&self) -> Option<&BigInt> {
+        match self {
+            Value::Int(units) | Value::Decimal(units, _) => Some(units),
+            _ => None,
+        }
+    }
+
+    /// Whether every number in this value can be stored.
+    pub fn fits(&self) -> bool {
+        self.units().is_none_or(|n| n.to_i64().is_some())
+    }
 }
 
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Value::Int(n) => write!(f, "{n}"),
+            Value::Decimal(units, places) => f.write_str(&show_decimal(units, *places)),
             Value::Bool(b) => write!(f, "{b}"),
         }
     }
@@ -32,7 +54,7 @@ pub enum StopKind {
 impl fmt::Display for StopKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            StopKind::Overflow => "a number does not fit in Int",
+            StopKind::Overflow => "a number is too big or too small to store",
             StopKind::DivideByZero => "something is divided by zero",
             StopKind::NotAllowed => "a function is called with inputs that its `requires` rules out",
         })
@@ -67,7 +89,7 @@ pub fn run(project: &Project, f: &Function, args: &[Value]) -> Result<Returned, 
 pub fn holds(f: &Function, rule: &Expr, args: &[Value], result: Option<&Value>) -> Result<bool, Stop> {
     match Env::new(f, args, result, true).eval(rule)? {
         Value::Bool(b) => Ok(b),
-        Value::Int(_) => unreachable!("the type checker makes every rule Bool"),
+        _ => unreachable!("the type checker makes every rule Bool"),
     }
 }
 
@@ -77,8 +99,8 @@ pub fn fill_in(f: &Function, rule: &Expr, args: &[Value]) -> Expr {
     fn mentions_result(e: &Expr) -> bool {
         match &e.kind {
             ExprKind::Result => true,
-            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::Call(..) => false,
-            ExprKind::Neg(a) | ExprKind::Not(a) => mentions_result(a),
+            ExprKind::Int(_) | ExprKind::Decimal(..) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::Call(..) => false,
+            ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Round(a, ..) | ExprKind::Widen(a) => mentions_result(a),
             ExprKind::Arith(_, a, b) | ExprKind::And(a, b) | ExprKind::Or(a, b) | ExprKind::Implies(a, b) => {
                 mentions_result(a) || mentions_result(b)
             }
@@ -90,6 +112,7 @@ pub fn fill_in(f: &Function, rule: &Expr, args: &[Value]) -> Expr {
         if !mentions_result(e) {
             return match env.eval(e) {
                 Ok(Value::Int(n)) => make(ExprKind::Int(n)),
+                Ok(Value::Decimal(units, places)) => make(ExprKind::Decimal(units, places)),
                 Ok(Value::Bool(b)) => make(ExprKind::Bool(b)),
                 Err(_) => e.clone(),
             };
@@ -99,6 +122,8 @@ pub fn fill_in(f: &Function, rule: &Expr, args: &[Value]) -> Expr {
         match &e.kind {
             ExprKind::Neg(a) => make(ExprKind::Neg(sub(a))),
             ExprKind::Not(a) => make(ExprKind::Not(sub(a))),
+            ExprKind::Widen(a) => make(ExprKind::Widen(sub(a))),
+            ExprKind::Round(a, places, mode) => make(ExprKind::Round(sub(a), *places, *mode)),
             ExprKind::Arith(op, a, b) => make(ExprKind::Arith(*op, sub(a), sub(b))),
             ExprKind::Compare(a, rest) => {
                 make(ExprKind::Compare(sub(a), rest.iter().map(|(op, e)| (*op, *sub(e))).collect()))
@@ -176,24 +201,47 @@ impl<'a> Env<'a> {
     fn truth(&mut self, e: &Expr) -> Result<bool, Stop> {
         match self.eval(e)? {
             Value::Bool(b) => Ok(b),
-            Value::Int(_) => unreachable!("checked type"),
+            _ => unreachable!("checked type"),
         }
     }
 
-    fn number(&mut self, e: &Expr) -> Result<BigInt, Stop> {
+    /// The value of a number, in units of its last digit.
+    fn units(&mut self, e: &Expr) -> Result<BigInt, Stop> {
         match self.eval(e)? {
-            Value::Int(n) => Ok(n),
-            Value::Bool(_) => unreachable!("checked type"),
+            Value::Int(n) | Value::Decimal(n, _) => Ok(n),
+            _ => unreachable!("checked type"),
         }
     }
 
-    /// The result of arithmetic, or a stop if it does not fit in Int.
-    fn fits(&self, n: BigInt, e: &Expr) -> Result<Value, Stop> {
-        if self.unlimited || n.to_i64().is_some() {
-            return Ok(Value::Int(n));
+    /// The result of a calculation, or a stop if it cannot be stored.
+    fn fits(&self, units: BigInt, e: &Expr) -> Result<Value, Stop> {
+        let places = e.ty.places().expect("a number");
+        let value = Value::number(units, places);
+        if self.unlimited || value.fits() {
+            return Ok(value);
         }
-        let limit = if n > BigInt::zero() { "too big" } else { "too small" };
-        self.stop(StopKind::Overflow, e, format!("`{e}` is {n}, which is {limit} for Int"))
+        let limit = if value.units().is_some_and(|n| n.is_positive()) { "too big" } else { "too small" };
+        self.stop(StopKind::Overflow, e, format!("`{e}` is {value}, which is {limit} for {}", e.ty))
+    }
+
+    /// `round(a / b, ...)` divides exactly and rounds once. Both sides are first
+    /// scaled to whole numbers, which must be small enough to store.
+    fn round(&mut self, value: &Expr, places: u32, mode: Rounding, e: &Expr) -> Result<Value, Stop> {
+        let (top, bottom) = if let ExprKind::Arith(Arith::Div, a, b) = &value.kind {
+            let (top, bottom) = (self.units(a)?, self.units(b)?);
+            if bottom.is_zero() {
+                return self.stop(StopKind::DivideByZero, value, format!("`{value}` divides by zero"));
+            }
+            let (up, down) = scales(a.ty.places().expect("a number"), b.ty.places().expect("a number"), places);
+            (top * power_of_ten(up), bottom * power_of_ten(down))
+        } else {
+            let (up, down) = scales(value.ty.places().expect("a number"), 0, places);
+            (self.units(value)? * power_of_ten(up), power_of_ten(down))
+        };
+        if !self.unlimited && (top.to_i64().is_none() || bottom.to_i64().is_none()) {
+            return self.stop(StopKind::Overflow, e, format!("a step inside `{e}` is too big to store"));
+        }
+        self.fits(divide(&top, &bottom, mode), e)
     }
 
     fn stop<T>(&self, kind: StopKind, e: &Expr, reason: String) -> Result<T, Stop> {
@@ -222,12 +270,19 @@ impl<'a> Env<'a> {
             }
             ExprKind::Result => self.result.expect("`result` is only used in `ensures`").clone(),
             ExprKind::Neg(a) => {
-                let n = -self.number(a)?;
+                let n = -self.units(a)?;
                 self.fits(n, e)?
+            }
+            ExprKind::Decimal(units, places) => Value::Decimal(units.clone(), *places),
+            ExprKind::Round(value, places, mode) => self.round(value, *places, *mode, e)?,
+            ExprKind::Widen(a) => {
+                let more = e.ty.places().expect("a number") - a.ty.places().expect("a number");
+                let units = self.units(a)? * power_of_ten(more);
+                self.fits(units, e)?
             }
             ExprKind::Not(a) => Value::Bool(!self.truth(a)?),
             ExprKind::Arith(op, a, b) => {
-                let (a, b) = (self.number(a)?, self.number(b)?);
+                let (a, b) = (self.units(a)?, self.units(b)?);
                 if matches!(op, Arith::Div | Arith::Rem) && b.is_zero() {
                     return self.stop(StopKind::DivideByZero, e, format!("`{e}` divides by zero"));
                 }
@@ -246,10 +301,10 @@ impl<'a> Env<'a> {
                 let mut all = true;
                 for (op, right) in rest {
                     let right = self.eval(right)?;
-                    all &= match (&left, &right) {
-                        (Value::Int(a), Value::Int(b)) => compare(*op, a, b),
-                        (Value::Bool(a), Value::Bool(b)) => compare(*op, a, b),
-                        _ => unreachable!("checked type"),
+                    // Both sides have the same type, so units compare like the numbers do.
+                    all &= match (left.units(), right.units()) {
+                        (Some(a), Some(b)) => compare(*op, a, b),
+                        _ => (left == right) == (*op == Cmp::Eq),
                     };
                     left = right;
                 }
@@ -262,6 +317,35 @@ impl<'a> Env<'a> {
             ExprKind::Call(name, args) => self.call(name, args, e)?,
         })
     }
+}
+
+/// To turn a / b into units of a result with `places`, multiply the top by ten
+/// this many times, and the bottom by ten that many times.
+pub fn scales(a: u32, b: u32, places: u32) -> (u32, u32) {
+    ((places + b).saturating_sub(a), a.saturating_sub(places + b))
+}
+
+/// Divide and round once. The bottom is not zero.
+pub fn divide(top: &BigInt, bottom: &BigInt, mode: Rounding) -> BigInt {
+    let whole = top / bottom;
+    let left_over = BigInt::from((top % bottom).magnitude().clone()) * 2;
+    let bottom_size = BigInt::from(bottom.magnitude().clone());
+    let away = match mode {
+        Rounding::Down => false,
+        Rounding::HalfUp => left_over >= bottom_size,
+        Rounding::HalfEven => left_over > bottom_size || left_over == bottom_size && whole.bit(0),
+    };
+    match (away, top.is_negative() == bottom.is_negative()) {
+        (false, _) => whole,
+        (true, true) => whole + 1,
+        (true, false) => whole - 1,
+    }
+}
+
+/// Work out a value given on its own, such as an input on the command line.
+pub fn value(e: &Expr) -> Result<Value, Stop> {
+    let f = Function { name: "input".into(), ..Function::default() };
+    Env::new(&f, &[], None, true).eval(e)
 }
 
 fn compare<T: Ord>(op: Cmp, a: &T, b: &T) -> bool {

@@ -5,14 +5,15 @@ use crate::ast::*;
 use crate::interp::Value;
 use num_bigint::{BigInt, BigUint};
 use num_traits::{One, Signed, ToPrimitive, Zero};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Every combination of small values, smallest first; then the edges of Int;
 /// then random values, favouring numbers that appear in the function.
 pub struct Inputs<'a> {
     f: &'a Function,
     queue: std::vec::IntoIter<Vec<Value>>,
-    pool: Vec<i64>,
+    /// For each count of places, numbers worth trying, in units.
+    pool: HashMap<u32, Vec<i64>>,
     seen: HashSet<Vec<Value>>,
     random: Random,
 }
@@ -28,7 +29,7 @@ impl<'a> Inputs<'a> {
         queue.extend(hints);
         let edges = [0, 1, -1, i64::MAX, i64::MIN, i64::MAX - 1, i64::MIN + 1];
         queue.extend(grid(f, &edges, SMALL));
-        Inputs { f, queue: queue.into_iter(), pool: interesting(f), seen: HashSet::new(), random: Random(0x6b61_7661_6368) }
+        Inputs { f, queue: queue.into_iter(), pool: f.params.iter().filter_map(|p| p.ty.places()).map(|places| (places, interesting(f, places))).collect(), seen: HashSet::new(), random: Random(0x6b61_7661_6368) }
     }
 
     /// How many different inputs exist, if that is a small number.
@@ -37,22 +38,23 @@ impl<'a> Inputs<'a> {
         (only_bools && f.params.len() < 20).then(|| 1 << f.params.len())
     }
 
-    fn random_number(&mut self, so_far: &[Value]) -> i64 {
+    fn random_number(&mut self, places: u32, so_far: &[Value]) -> i64 {
         let r = &mut self.random;
+        let pool = &self.pool[&places];
         let pick = |r: &mut Random, pool: &[i64]| pool[r.below(pool.len() as u64) as usize];
         match r.below(8) {
-            0..=2 => pick(r, &self.pool),
+            0..=2 => pick(r, pool),
             // Somewhere between two numbers the function mentions.
             3 | 4 => {
-                let (a, b) = (pick(r, &self.pool), pick(r, &self.pool));
+                let (a, b) = (pick(r, pool), pick(r, pool));
                 let (lo, hi) = (a.min(b), a.max(b));
                 let width = (hi as i128 - lo as i128 + 1) as u128;
                 (lo as i128 + (r.wide() % width) as i128) as i64
             }
             // Close to another input, because bugs hide where inputs are equal.
             5 => {
-                let ints: Vec<i64> = so_far.iter().filter_map(|v| if let Value::Int(n) = v { n.to_i64() } else { None }).collect();
-                if ints.is_empty() { pick(r, &self.pool) } else { pick(r, &ints).saturating_add(r.below(3) as i64 - 1) }
+                let ints: Vec<i64> = so_far.iter().filter_map(|v| v.units()?.to_i64()).collect();
+                if ints.is_empty() { pick(r, pool) } else { pick(r, &ints).saturating_add(r.below(3) as i64 - 1) }
             }
             // Any size, from tiny to huge.
             _ => {
@@ -76,9 +78,9 @@ impl Iterator for Inputs<'_> {
         for _ in 0..1000 {
             let mut input = Vec::new();
             for p in &self.f.params {
-                let value = match p.ty {
-                    Type::Int => Value::Int(self.random_number(&input).into()),
-                    Type::Bool => Value::Bool(self.random.below(2) == 1),
+                let value = match p.ty.places() {
+                    Some(places) => Value::number(self.random_number(places, &input).into(), places),
+                    None => Value::Bool(self.random.below(2) == 1),
                 };
                 input.push(value);
             }
@@ -95,11 +97,11 @@ pub fn size(input: &[Value]) -> (BigUint, usize, Vec<BigUint>) {
     let parts: Vec<BigUint> = input
         .iter()
         .map(|v| match v {
-            Value::Int(n) => n.magnitude().clone(),
+            Value::Int(n) | Value::Decimal(n, _) => n.magnitude().clone(),
             Value::Bool(b) => BigUint::from(*b as u8),
         })
         .collect();
-    let negatives = input.iter().filter(|v| matches!(v, Value::Int(n) if n.is_negative())).count();
+    let negatives = input.iter().filter(|v| v.units().is_some_and(|n| n.is_negative())).count();
     (parts.iter().sum(), negatives, parts.into_iter().rev().collect())
 }
 
@@ -107,7 +109,7 @@ pub fn size(input: &[Value]) -> (BigUint, usize, Vec<BigUint>) {
 pub fn shrink(mut input: Vec<Value>, mut still_fails: impl FnMut(&[Value]) -> bool) -> Vec<Value> {
     loop {
         let current = size(&input);
-        let better = simpler(&input).into_iter().find(|c| size(c) < current && still_fails(c));
+        let better = simpler(&input).into_iter().find(|c| c.iter().all(Value::fits) && size(c) < current && still_fails(c));
         match better {
             Some(next) => input = next,
             None => return input,
@@ -128,21 +130,23 @@ fn simpler(input: &[Value]) -> Vec<Vec<Value>> {
         match value {
             Value::Bool(true) => out.push(with(&[(i, Value::Bool(false))])),
             Value::Bool(false) => {}
-            Value::Int(n) => {
-                out.push(with(&[(i, Value::Int(-n))]));
+            Value::Int(n) | Value::Decimal(n, _) => {
+                // The same kind of number, with other units.
+                let like = |v: &Value, units: BigInt| if let Value::Decimal(_, places) = v { Value::Decimal(units, *places) } else { Value::Int(units) };
+                out.push(with(&[(i, like(value, -n))]));
                 // Move toward zero in ever smaller steps.
                 let mut step = BigInt::from(n.magnitude().clone());
                 while !step.is_zero() {
                     let shifted = n - &step * n.signum();
-                    out.push(with(&[(i, Value::Int(shifted.clone()))]));
+                    out.push(with(&[(i, like(value, shifted.clone()))]));
                     // Move another number with it, for rules about their difference or sum.
                     for (j, other) in input.iter().enumerate() {
-                        if let Value::Int(m) = other
+                        if let Some(m) = other.units()
                             && i != j
                         {
                             for moved in [m - &step * n.signum(), m + &step * n.signum()] {
                                 if moved.to_i64().is_some() {
-                                    out.push(with(&[(i, Value::Int(shifted.clone())), (j, Value::Int(moved))]));
+                                    out.push(with(&[(i, like(value, shifted.clone())), (j, like(other, moved))]));
                                 }
                             }
                         }
@@ -157,7 +161,7 @@ fn simpler(input: &[Value]) -> Vec<Vec<Value>> {
 
 /// -k..=k, with k as large as the budget allows for this many inputs.
 fn small_numbers(f: &Function) -> Vec<i64> {
-    let ints = f.params.iter().filter(|p| p.ty == Type::Int).count() as u32;
+    let ints = f.params.iter().filter(|p| p.ty != Type::Bool).count() as u32;
     let mut k = 1i64;
     while k < 100 && (2 * k as usize + 3).checked_pow(ints).is_some_and(|n| n <= SMALL) {
         k += 1;
@@ -169,9 +173,9 @@ fn small_numbers(f: &Function) -> Vec<i64> {
 fn grid(f: &Function, numbers: &[i64], limit: usize) -> Vec<Vec<Value>> {
     let mut rows: Vec<Vec<Value>> = vec![Vec::new()];
     for p in &f.params {
-        let choices: Vec<Value> = match p.ty {
-            Type::Int => numbers.iter().map(|n| Value::Int((*n).into())).collect(),
-            Type::Bool => vec![Value::Bool(false), Value::Bool(true)],
+        let choices: Vec<Value> = match p.ty.places() {
+            Some(places) => numbers.iter().map(|n| Value::number((*n).into(), places)).collect(),
+            None => vec![Value::Bool(false), Value::Bool(true)],
         };
         rows = choices.iter().flat_map(|c| rows.iter().map(move |r| [r.as_slice(), std::slice::from_ref(c)].concat())).take(limit).collect();
     }
@@ -179,17 +183,14 @@ fn grid(f: &Function, numbers: &[i64], limit: usize) -> Vec<Vec<Value>> {
 }
 
 /// Numbers written in the function and its rules, their neighbours, and edges.
-fn interesting(f: &Function) -> Vec<i64> {
-    fn expr(e: &Expr, out: &mut BTreeSet<i64>) {
+fn interesting(f: &Function, places: u32) -> Vec<i64> {
+    fn expr(e: &Expr, out: &mut Vec<(BigInt, u32)>) {
         match &e.kind {
-            ExprKind::Int(n) => {
-                for near in [n - 1, n.clone(), n + 1, -n] {
-                    out.extend(near.to_i64());
-                }
-            }
+            ExprKind::Int(n) => out.push((n.clone(), 0)),
+            ExprKind::Decimal(n, places) => out.push((n.clone(), *places)),
             ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::Result => {}
             ExprKind::Call(_, args) => args.iter().for_each(|e| expr(e, out)),
-            ExprKind::Neg(a) | ExprKind::Not(a) => expr(a, out),
+            ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Round(a, ..) | ExprKind::Widen(a) => expr(a, out),
             ExprKind::Arith(_, a, b) | ExprKind::And(a, b) | ExprKind::Or(a, b) | ExprKind::Implies(a, b) => {
                 expr(a, out);
                 expr(b, out);
@@ -200,7 +201,7 @@ fn interesting(f: &Function) -> Vec<i64> {
             }
         }
     }
-    fn block(stmts: &[Stmt], out: &mut BTreeSet<i64>) {
+    fn block(stmts: &[Stmt], out: &mut Vec<(BigInt, u32)>) {
         for s in stmts {
             match s {
                 Stmt::Declare { value, .. } | Stmt::Assign { value, .. } | Stmt::Return { value, .. } => expr(value, out),
@@ -212,9 +213,17 @@ fn interesting(f: &Function) -> Vec<i64> {
             }
         }
     }
+    let mut written = Vec::new();
+    f.requires.iter().chain(&f.ensures).for_each(|r| expr(&r.expr, &mut written));
+    f.body.iter().for_each(|b| block(b, &mut written));
     let mut out: BTreeSet<i64> = [0, 1, -1, 2, 10, 100, 1000, i64::MAX, i64::MIN].into();
-    f.requires.iter().chain(&f.ensures).for_each(|r| expr(&r.expr, &mut out));
-    f.body.iter().for_each(|b| block(b, &mut out));
+    for (n, from) in written {
+        // The same number in units of this many places, cut off if it has more.
+        let n = if from <= places { n * power_of_ten(places - from) } else { n / power_of_ten(from - places) };
+        for near in [&n - 1, n.clone(), &n + 1, -n] {
+            out.extend(near.to_i64());
+        }
+    }
     out.into_iter().collect()
 }
 

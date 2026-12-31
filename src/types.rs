@@ -128,6 +128,33 @@ struct Checker<'a> {
     place: Place,
 }
 
+/// Give a number more places, if it needs them.
+fn widen(e: &mut Expr, ty: &Type) {
+    if e.ty != *ty {
+        let pos = e.pos;
+        let inner = std::mem::replace(e, Expr::new(ExprKind::Bool(false), pos));
+        *e = Expr { kind: ExprKind::Widen(Box::new(inner)), pos, ty: ty.clone() };
+    }
+}
+
+/// Check one value on its own, such as an input on the command line.
+pub fn check_value(value: &mut Expr, ty: &Type) -> Result<(), Problem> {
+    let mut problems = Vec::new();
+    let functions = HashMap::new();
+    let mut c = Checker {
+        name: String::new(),
+        file: "input".into(),
+        returns: Type::Int,
+        functions: &functions,
+        vars: Vec::new(),
+        calls: Vec::new(),
+        problems: &mut problems,
+        place: Place::Requires,
+    };
+    c.expect(value, ty, &format!("This must be {ty}"));
+    problems.into_iter().next().map_or(Ok(()), Err)
+}
+
 /// `None` means a problem was already reported, so nothing more is said about it.
 type Checked = Option<Type>;
 
@@ -236,15 +263,35 @@ impl Checker<'_> {
 
     fn expect(&mut self, e: &mut Expr, wanted: &Type, why: &str) -> Checked {
         let found = self.expr(e)?;
-        if found != *wanted {
-            let fix = match wanted {
-                Type::Bool => "compare it with something, like `x > 0`",
-                Type::Int => "use a number here",
-            };
-            self.report(e.pos, format!("{why}, but `{e}` is {found}"), fix);
-            return None;
+        self.convert(e, &found, wanted, why)
+    }
+
+    /// Adding places to a number is exact, so it happens by itself. Every other
+    /// difference in type is a mistake.
+    fn convert(&mut self, e: &mut Expr, found: &Type, wanted: &Type, why: &str) -> Checked {
+        if found == wanted {
+            return Some(wanted.clone());
         }
-        Some(found)
+        let fix = match (found.places(), wanted.places()) {
+            (Some(from), Some(to)) if from < to => {
+                widen(e, wanted);
+                return Some(wanted.clone());
+            }
+            (Some(_), Some(to)) => format!("this would lose digits, so say how to round: `round({e}, {to}, half_up)`, or use `down` or `half_even`"),
+            _ if *wanted == Type::Bool => "compare it with something, like `x > 0`".into(),
+            _ => format!("use a value of type {wanted} here"),
+        };
+        self.report(e.pos, format!("{why}, but `{e}` is {found}"), fix);
+        None
+    }
+
+    /// Check that something is a number, and return its places.
+    fn number(&mut self, e: &mut Expr, why: &str) -> Option<u32> {
+        let found = self.expr(e)?;
+        if found.places().is_none() {
+            self.report(e.pos, format!("{why}, but `{e}` is {found}"), "use a number here");
+        }
+        found.places()
     }
 
     fn expr(&mut self, e: &mut Expr) -> Checked {
@@ -264,6 +311,24 @@ impl Checker<'_> {
                 }
                 Some(Type::Int)
             }
+            ExprKind::Decimal(units, places) => {
+                if self.place == Place::Code && (*places > MAX_PLACES || units.to_i64().is_none()) {
+                    self.report(pos, format!("`{shown}` does not fit in a decimal"), format!("use at most {MAX_PLACES} digits after the point, and at most 18 digits in all"));
+                    return None;
+                }
+                Some(Type::Decimal(*places))
+            }
+            ExprKind::Widen(_) => unreachable!("only the type checker adds these"),
+            ExprKind::Round(value, places, _) => {
+                // A division straight inside `round` is exact until it is rounded.
+                if let ExprKind::Arith(Arith::Div, a, b) = &mut value.kind {
+                    let (a, b) = (self.number(a, "`/` needs numbers"), self.number(b, "`/` needs numbers"));
+                    a.and(b)?;
+                } else {
+                    self.number(value, "`round` needs a number")?;
+                }
+                Some(Type::number(*places))
+            }
             ExprKind::Bool(_) => Some(Type::Bool),
             ExprKind::Name(name) => match self.vars.iter().find(|v| v.name == *name) {
                 Some(v) => Some(v.ty.clone()),
@@ -280,15 +345,50 @@ impl Checker<'_> {
                 }
                 Some(self.returns.clone())
             }
-            ExprKind::Neg(a) => self.expect(a, &Type::Int, "`-` needs a number"),
+            ExprKind::Neg(a) => self.number(a, "`-` needs a number").map(Type::number),
             ExprKind::Not(a) => self.expect(a, &Type::Bool, "`not` needs true or false"),
             ExprKind::Arith(op, a, b) => {
                 let why = format!("`{op}` needs numbers");
-                let (a, b) = (self.expect(a, &Type::Int, &why), self.expect(b, &Type::Int, &why));
-                a.and(b)
+                let (p, q) = (self.number(a, &why), self.number(b, &why));
+                let (p, q) = (p?, q?);
+                match op {
+                    Arith::Add | Arith::Sub => {
+                        let ty = Type::number(p.max(q));
+                        widen(a, &ty);
+                        widen(b, &ty);
+                        Some(ty)
+                    }
+                    Arith::Mul if self.place == Place::Code && p + q > MAX_PLACES => {
+                        self.report(pos, format!("`{shown}` would have {} places, and the most is {MAX_PLACES}", p + q), "round one of the two numbers first");
+                        None
+                    }
+                    Arith::Mul => Some(Type::number(p + q)),
+                    Arith::Div | Arith::Rem if (p, q) == (0, 0) => Some(Type::Int),
+                    Arith::Div => {
+                        self.report(pos, format!("Dividing decimals is rarely exact, so `{shown}` must be rounded"), format!("write `round({shown}, 2, half_up)`, with `/` straight inside `round`"));
+                        None
+                    }
+                    Arith::Rem => {
+                        self.report(pos, "`%` needs whole numbers", "use Int values here");
+                        None
+                    }
+                }
             }
             ExprKind::Compare(first, rest) => {
                 let ty = self.expr(first);
+                // Numbers are compared with as many places as the longest one.
+                if let Some(mut most) = ty.as_ref().and_then(Type::places) {
+                    let mut all = Some(());
+                    for (op, right) in rest.iter_mut() {
+                        match self.number(right, &format!("Both sides of `{op}` must have the same type, and the other side is a number")) {
+                            Some(places) => most = most.max(places),
+                            None => all = None,
+                        }
+                    }
+                    widen(first, &Type::number(most));
+                    rest.iter_mut().for_each(|(_, right)| widen(right, &Type::number(most)));
+                    return all.map(|()| Type::Bool);
+                }
                 let mut ok = ty.is_some();
                 for (op, right) in rest {
                     let equality = matches!(op, Cmp::Eq | Cmp::Ne);

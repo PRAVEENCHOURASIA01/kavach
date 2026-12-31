@@ -3,8 +3,8 @@
 A small language that checks AI-written code against rules a person approved.
 You review a short list of rules. Kavach checks the code against them.
 
-**This is an early version.** It handles whole numbers, true/false, `let`, `var`, `if` and `return`,
-in functions that do not call each other. [The plan](docs/PLAN.md) lists what comes next.
+**This is an early version.** It handles whole numbers, booleans, exact decimals, `let`, `var`,
+`if`, `return`, and calls between functions. [The plan](docs/PLAN.md) lists what comes next.
 
 ## Install
 

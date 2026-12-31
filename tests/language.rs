@@ -32,6 +32,43 @@ fn arithmetic() {
     }
 }
 
+/// Checked by hand. Rounding happens once, and only where the code says so.
+#[test]
+fn decimals_are_exact() {
+    let decimal = |expr: &str, places: u32| {
+        let f = function(&format!("fn f() -> Decimal({places}) {{ return {expr} }}"));
+        f.run(&[]).map_or_else(|stop| format!("stops: {}", stop.reason), |r| r.value.to_string())
+    };
+    for (expr, places, expected) in [
+        ("0.1 + 0.2", 1, "0.3"),
+        ("0.1 + 0.02", 2, "0.12"),
+        ("1.10 * 1.1", 3, "1.210"),
+        ("5", 2, "5.00"),
+        ("-0.05", 2, "-0.05"),
+        ("1 - 0.01", 2, "0.99"),
+        ("round(2.345, 2, down)", 2, "2.34"),
+        ("round(2.345, 2, half_up)", 2, "2.35"),
+        ("round(2.345, 2, half_even)", 2, "2.34"),
+        ("round(2.355, 2, half_even)", 2, "2.36"),
+        ("round(-2.345, 2, down)", 2, "-2.34"),
+        ("round(-2.345, 2, half_up)", 2, "-2.35"),
+        ("round(-2.345, 2, half_even)", 2, "-2.34"),
+        ("round(2.3451, 2, half_even)", 2, "2.35"),
+        ("round(10 / 3, 2, half_up)", 2, "3.33"),
+        ("round(20 / 3, 2, half_up)", 2, "6.67"),
+        ("round(1 / 8, 2, half_even)", 2, "0.12"),
+        ("round(-1 / 8, 2, half_up)", 2, "-0.13"),
+        ("round(1.00 / 0.3, 2, down)", 2, "3.33"),
+        ("round(7 / 2, 1, down)", 1, "3.5"),
+        ("round(1.5, 3, down)", 3, "1.500"),
+        ("round(1.0 / 0, 2, down)", 2, "stops: `1.0 / 0` divides by zero"),
+    ] {
+        assert_eq!(decimal(expr, places), expected, "{expr}");
+    }
+    assert!(decimal("92233720368547758.07 + 0.01", 2).contains("is 92233720368547758.08, which is too big for Decimal(2)"));
+    assert!(decimal("9223372036854775807", 2).contains("too big for Decimal(2)"));
+}
+
 #[test]
 fn errors_stop_the_program() {
     for (expr, expected) in [
@@ -128,13 +165,21 @@ fn mistakes_are_explained() {
         (body("a = 2\nreturn a"), "inputs never change", "var new_a = a"),
         (body("total = 2\nreturn a"), "nothing named `total`", "var total = ..."),
         (body("return b"), "nothing named `b`", "names available here: `a`, `ok`"),
-        (body("return ok"), "returns Int, but `ok` is Bool", "use a number"),
+        (body("return ok"), "returns Int, but `ok` is Bool", "type Int"),
         (body("if a { return 1 }\nreturn 0"), "must be true or false", "x > 0"),
         (body("if ok { return 1 }"), "reach its end without returning", "add a `return`"),
         (body("return 1\nreturn 2"), "can never run", "remove it"),
         (body("let a = 1\nreturn a"), "already used", "no name can hide another"),
         (body("let f = 1\nreturn f"), "name of a function", "no name can hide another"),
-        (body("return 1.5"), "only has whole numbers", "Int"),
+        (body("return 1.5"), "`1.5` is Decimal(1)", "round(1.5, 0, half_up)"),
+        (body("return 1.2.3"), "`1.2.3` is not a number", "0.05"),
+        (body("let x = 1.5 / 2\nreturn a"), "must be rounded", "round(1.5 / 2, 2, half_up)"),
+        (body("let x = 1.5 % 2\nreturn a"), "`%` needs whole numbers", "Int"),
+        (body("let x: Decimal(1) = 1.25\nreturn a"), "is Decimal(2)", "round(1.25, 1, half_up)"),
+        (body("let x = 1.00000 * 1.00000\nreturn a"), "would have 10 places", "round one"),
+        (body("let x = round(1.25, 1, up)\nreturn a"), "`up` is not a way to round", "`half_even`"),
+        (body("let x = round(1.25, 1)\nreturn a"), "Expected `,`", "how to round"),
+        (body("let x: Decimal(10) = 1\nreturn a"), "number of places", "from 0 to 9"),
         (body("return 9223372036854775808"), "does not fit in Int", "Int goes from"),
         (body("return a + ok"), "`+` needs numbers", "use a number"),
         (body("return result"), "only known after", "only in `ensures`"),
@@ -142,13 +187,13 @@ fn mistakes_are_explained() {
         (body("return f(1, ok)"), "cannot call itself", "use a loop"),
         ("fn g(a: Int) -> Int { return h(a) }\nfn h(a: Int) -> Int { return g(a) }".into(), "`g` calls `h` calls `g`", "use a loop"),
         ("fn g(a: Int) -> Int { return 1 }\nfn h(a: Int) -> Int { return g(a, 1) }".into(), "gives 2 inputs, but `g` takes 1", "(a: Int)"),
-        ("fn g(a: Int) -> Int { return 1 }\nfn h(a: Int) -> Int { return g(a > 1) }".into(), "`g` needs Int for `a`", "use a number"),
+        ("fn g(a: Int) -> Int { return 1 }\nfn h(a: Int) -> Int { return g(a > 1) }".into(), "`g` needs Int for `a`", "type Int"),
         ("fn g(a: Int) -> Int { return 1 }\nfn h(a: Int) -> Int\n  ensures g(a) == 1\n{ return 1 }".into(), "A rule cannot call `g`", "quietly change"),
         ("fn g(a: Int) -> Int { return 1 }\nfn h(a: Int) -> Int {\n g(a)\n return 1 }".into(), "result of `g(...)` is not used", "give it a name"),
         (body("for i in 0..3 { }\nreturn 1"), "not in this version", "choose another"),
         (body("return a > 0 implies ok"), "only for rules", "use `if`"),
         (body("a + 1\nreturn a"), "Expected `=`", "a statement starts with"),
-        ("fn f(a: i64) -> Int { return a }".into(), "`i64` is not a type", "`Int` or `Bool`"),
+        ("fn f(a: i64) -> Int { return a }".into(), "`i64` is not a type", "`Decimal(2)`"),
         ("fn f(a: Int) { return a }".into(), "Expected `->`", "what the function returns"),
         ("fn f() -> Int { return 1 }\nfn f() -> Int { return 2 }".into(), "two functions named `f`", "rename"),
         ("fn f(a: Int) -> Int\n  requires result > 0\n{ return a }".into(), "only known after", "`ensures`"),

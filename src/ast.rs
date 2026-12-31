@@ -19,6 +19,50 @@ pub enum Type {
     #[default]
     Int,
     Bool,
+    /// An exact number with this many digits after the point. Never 0, because
+    /// a decimal without places is an `Int`.
+    Decimal(u32),
+}
+
+/// The most places a stored decimal can have.
+pub const MAX_PLACES: u32 = 9;
+
+impl Type {
+    /// The number type with this many places.
+    pub fn number(places: u32) -> Type {
+        if places == 0 { Type::Int } else { Type::Decimal(places) }
+    }
+
+    /// How many places a number has. `None` if this is not a number.
+    pub fn places(&self) -> Option<u32> {
+        match self {
+            Type::Int => Some(0),
+            Type::Decimal(places) => Some(*places),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rounding {
+    /// Drop the extra digits, which moves toward zero.
+    Down,
+    /// To the nearest, and halves away from zero.
+    HalfUp,
+    /// To the nearest, and halves to the even digit.
+    HalfEven,
+}
+
+pub fn power_of_ten(places: u32) -> BigInt {
+    BigInt::from(10).pow(places)
+}
+
+/// Write `units` with a point before the last `places` digits.
+pub fn show_decimal(units: &BigInt, places: u32) -> String {
+    let digits = format!("{:0>width$}", units.magnitude().to_string(), width = places as usize + 1);
+    let (whole, part) = digits.split_at(digits.len() - places as usize);
+    let sign = if units.is_negative() { "-" } else { "" };
+    if places == 0 { format!("{sign}{whole}") } else { format!("{sign}{whole}.{part}") }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +101,8 @@ impl Expr {
 #[derive(Clone, Debug)]
 pub enum ExprKind {
     Int(BigInt),
+    /// `1.50` is 150 units with 2 places.
+    Decimal(BigInt, u32),
     Bool(bool),
     Name(String),
     /// `result` inside an `ensures`.
@@ -70,6 +116,11 @@ pub enum ExprKind {
     Or(Box<Expr>, Box<Expr>),
     Implies(Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>),
+    /// `round(x, places, mode)`. If `x` is a division, it is exact inside here.
+    Round(Box<Expr>, u32, Rounding),
+    /// The same number with more places. The type checker adds these, and they
+    /// are never shown.
+    Widen(Box<Expr>),
 }
 
 #[derive(Clone, Debug)]
@@ -102,7 +153,7 @@ pub struct Param {
     pub pos: Pos,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Function {
     pub name: String,
     pub params: Vec<Param>,
@@ -173,6 +224,17 @@ impl fmt::Display for Type {
         f.write_str(match self {
             Type::Int => "Int",
             Type::Bool => "Bool",
+            Type::Decimal(places) => return write!(f, "Decimal({places})"),
+        })
+    }
+}
+
+impl fmt::Display for Rounding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Rounding::Down => "down",
+            Rounding::HalfUp => "half_up",
+            Rounding::HalfEven => "half_even",
         })
     }
 }
@@ -214,7 +276,8 @@ impl Expr {
             ExprKind::Arith(Arith::Add | Arith::Sub, ..) => 6,
             ExprKind::Arith(..) => 7,
             ExprKind::Neg(_) => 8,
-            ExprKind::Int(n) if n.is_negative() => 8,
+            ExprKind::Int(n) | ExprKind::Decimal(n, _) if n.is_negative() => 8,
+            ExprKind::Widen(a) => a.strength(),
             _ => 9,
         }
     }
@@ -233,6 +296,13 @@ impl Expr {
         };
         match &self.kind {
             ExprKind::Int(n) => write!(f, "{n}"),
+            ExprKind::Decimal(units, places) => f.write_str(&show_decimal(units, *places)),
+            ExprKind::Widen(a) => a.print(f, needed),
+            ExprKind::Round(a, places, mode) => {
+                f.write_str("round(")?;
+                a.print(f, 0)?;
+                write!(f, ", {places}, {mode})")
+            }
             ExprKind::Bool(b) => write!(f, "{b}"),
             ExprKind::Name(name) => f.write_str(name),
             ExprKind::Result => f.write_str("result"),

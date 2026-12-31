@@ -6,6 +6,8 @@ use num_bigint::BigInt;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tok {
     Int(BigInt),
+    /// Digits with a point: the number without its point, and how many digits follow it.
+    Decimal(BigInt, u32),
     Text(String),
     Name(String),
     Word(&'static str),
@@ -16,13 +18,13 @@ pub enum Tok {
 
 const WORDS: &[&str] = &[
     "fn", "requires", "ensures", "let", "var", "if", "else", "return", "and", "or", "not",
-    "implies", "true", "false", "result",
+    "implies", "true", "false", "result", "round",
 ];
 
 /// Part of the language plan, but not in this version yet.
 const LATER: &[&str] = &[
     "struct", "enum", "match", "for", "while", "in", "invariant", "decreases", "all", "any", "sum",
-    "len", "round", "push", "Decimal", "Text", "List",
+    "len", "push", "Text", "List",
 ];
 
 // Longest first, so `<=` is not read as `<` then `=`.
@@ -114,12 +116,13 @@ pub fn lex(file: &str, source: &str) -> Result<Vec<(Tok, Pos)>, Problem> {
                 end += 1;
             }
             let text: String = chars[i..end].iter().collect();
-            if text.contains('.') {
-                return Err(problem(start, format!("`{text}` is a decimal, and this version of Kavach only has whole numbers"), "use `Int` values for now"));
-            }
-            match text.parse::<BigInt>() {
-                Ok(n) if text.bytes().all(|b| b.is_ascii_digit()) => Tok::Int(n),
-                _ => return Err(problem(start, format!("`{text}` is not a whole number"), "write digits only, like `1000000`")),
+            let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            match text.split_once('.') {
+                None if digits(&text) => Tok::Int(text.parse().expect("only digits")),
+                Some((whole, part)) if digits(whole) && digits(part) => {
+                    Tok::Decimal(format!("{whole}{part}").parse().expect("only digits"), part.len() as u32)
+                }
+                _ => return Err(problem(start, format!("`{text}` is not a number"), "write digits only, like `1000000` or `0.05`")),
             }
         } else if c.is_ascii_alphabetic() || c == '_' {
             while end < chars.len() && (chars[end].is_ascii_alphanumeric() || chars[end] == '_') {
@@ -129,7 +132,7 @@ pub fn lex(file: &str, source: &str) -> Result<Vec<(Tok, Pos)>, Problem> {
             if let Some(word) = WORDS.iter().find(|w| **w == text) {
                 Tok::Word(word)
             } else if LATER.contains(&text.as_str()) {
-                return Err(problem(start, format!("`{text}` is not in this version of Kavach yet"), "this version has `Int`, `Bool`, `let`, `var`, `if` and `return`; if this was a name, choose another one"));
+                return Err(problem(start, format!("`{text}` is not in this version of Kavach yet"), "this version has `Int`, `Decimal`, `Bool`, `let`, `var`, `if` and `return`; if this was a name, choose another one"));
             } else {
                 Tok::Name(text)
             }

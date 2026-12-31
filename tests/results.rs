@@ -148,3 +148,29 @@ fn results_repeat() {
     { return a / b }";
     assert_eq!(format!("{:?}", results(source)), format!("{:?}", results(source)));
 }
+
+const TAX: &str = "fn tax(price: Decimal(2), percent: Int) -> Decimal(2)
+  requires 0 <= price <= 1000000
+  requires 0 <= percent <= 100
+  ensures \"never negative\": result >= 0
+  ensures \"never more than the price\": result <= price
+  ensures \"off by half a cent at most\": -0.005 <= result - price * percent * 0.01 <= 0.005
+{ return round(price * percent / 100, 2, half_up) }";
+
+#[test]
+fn money_rules_are_proved() {
+    assert_eq!(words(TAX), ["proved"; 4]);
+}
+
+#[test]
+fn rounding_the_wrong_way_is_failed() {
+    let (input, expected, actual) = failure(&TAX.replace("half_up", "down"), 3);
+    assert_eq!(input, "price = 0.09, percent = 6");
+    assert_eq!(expected, "-0.0050 <= result - 0.0054 <= 0.0050");
+    assert_eq!(actual, "result = 0.00");
+}
+
+#[test]
+fn a_contract_shows_numbers_as_they_were_written() {
+    assert!(function(TAX).contract().contains("requires 0 <= price <= 1000000\n"));
+}

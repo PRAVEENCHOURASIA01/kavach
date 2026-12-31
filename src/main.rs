@@ -3,8 +3,9 @@ use kavach::ast::Project;
 use kavach::saved::{Attempts, MAX_ATTEMPTS, Saved};
 use kavach::project::{self, LoadError};
 use kavach::report::{Checked, Report, diff, problems_json};
-use kavach::ast::Type;
-use kavach::interp::{self, Value};
+use kavach::ast::{Expr, Problem};
+use kavach::interp;
+use kavach::{parser, types};
 use kavach::wasm::{Ending, Program};
 use kavach::{check, solver};
 use std::io::{BufRead, BufReader, IsTerminal, Write};
@@ -160,15 +161,17 @@ fn run_function(words: &[String]) -> Result<End, String> {
     }
     let mut args = Vec::new();
     for (p, text) in f.params.iter().zip(inputs) {
-        let value = match p.ty {
-            Type::Int => text.parse::<i64>().ok().map(|n| Value::Int(n.into())),
-            Type::Bool => text.parse::<bool>().ok().map(Value::Bool),
+        let read = || {
+            let mut value = parser::parse_value(text)?;
+            types::check_value(&mut value, &p.ty)?;
+            Ok::<Expr, Problem>(value)
         };
-        let wanted = match p.ty {
-            Type::Int => format!("a whole number from {} to {}", i64::MIN, i64::MAX),
-            Type::Bool => "true or false".into(),
-        };
-        args.push(value.ok_or_else(|| format!("`{text}` cannot be used for `{}`, which must be {wanted}.", p.name))?);
+        let fail = |why: String| format!("`{text}` cannot be used for `{}: {}`. {why}", p.name, p.ty);
+        let value = interp::value(&read().map_err(|p| fail(format!("{}.\n  fix: {}", p.message, p.fix)))?).map_err(|stop| fail(stop.reason))?;
+        if !value.fits() {
+            return Err(fail("It is too big or too small to store.".into()));
+        }
+        args.push(value);
     }
     for r in &f.requires {
         match interp::holds(f, &r.expr, &args, None) {

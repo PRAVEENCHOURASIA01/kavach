@@ -5,6 +5,7 @@ use std::process::Command;
 const CODE: &str = "fn gap(a: Int, b: Int) -> Int\n  requires \"in order\": a <= b\n{ return b - a }
 fn either(a: Bool, b: Bool) -> Bool { return a or b }
 fn later(a: Int) -> Int
+fn tax(price: Decimal(2), rate: Decimal(4)) -> Decimal(2) { return round(price * rate, 2, half_up) }
 fn nothing() -> Int { return 7 }
 ";
 
@@ -25,6 +26,8 @@ fn answers() {
         (vec!["either", "false", "true"], "true\n"),
         (vec!["either", "false", "false"], "false\n"),
         (vec!["nothing"], "7\n"),
+        (vec!["tax", "19.99", "0.0825"], "1.65\n"),
+        (vec!["tax", "-20", "0.05"], "-1.00\n"),
     ] {
         assert_eq!(kavach("answers", &args), (0, expected.to_string()), "{args:?}");
     }
@@ -34,14 +37,15 @@ fn answers() {
 fn refusals_say_why() {
     for (args, code, expected) in [
         (vec!["gap", "5", "3"], 1, "requires \"in order\": a <= b"),
-        (vec!["gap", "-9223372036854775808", "1"], 1, "stopped at code.kav:3: a number does not fit in Int"),
+        (vec!["gap", "-9223372036854775808", "1"], 1, "stopped at code.kav:3: a number is too big or too small to store"),
         (vec!["gap", "5"], 2, "takes a: Int, b: Int, but you gave 1 input."),
         (vec!["nothing", "5"], 2, "takes no inputs, but you gave 1 input."),
-        (vec!["gap", "x", "3"], 2, "`x` cannot be used for `a`"),
-        (vec!["gap", "9223372036854775808", "3"], 2, "a whole number from"),
-        (vec!["either", "1", "true"], 2, "must be true or false"),
+        (vec!["gap", "x", "3"], 2, "`x` cannot be used for `a: Int`"),
+        (vec!["gap", "9223372036854775808", "3"], 2, "too big or too small to store"),
+        (vec!["tax", "1.005", "0.1"], 2, "would lose digits"),
+        (vec!["either", "1", "true"], 2, "This must be Bool, but `1` is Int"),
         (vec!["later", "1"], 2, "no code yet"),
-        (vec!["missing"], 2, "It has: gap, either, later, nothing."),
+        (vec!["missing"], 2, "It has: gap, either, later, tax, nothing."),
         (vec![], 2, "Give the folder, the function and its inputs"),
     ] {
         let (got, out) = kavach("refusals", &args);

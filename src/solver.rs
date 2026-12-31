@@ -4,7 +4,7 @@
 //! "No" means proved. Anything else, including silence, never means proved.
 
 use crate::ast::*;
-use crate::interp::Value;
+use crate::interp::{Value, scales};
 use num_bigint::BigInt;
 use num_traits::Signed;
 use serde::{Deserialize, Serialize};
@@ -121,7 +121,13 @@ impl<'a> Translation<'a> {
         };
         t.setup.push_str(
             "(define-fun quot ((a Int) (b Int)) Int (ite (>= a 0) (div a b) (- (div (- a) b))))\n\
-             (define-fun left_over ((a Int) (b Int)) Int (- a (* b (quot a b))))\n",
+             (define-fun left_over ((a Int) (b Int)) Int (- a (* b (quot a b))))\n\
+             (define-fun away ((a Int) (b Int)) Int (+ (quot a b) (ite (= (< a 0) (< b 0)) 1 (- 1))))\n\
+             (define-fun half ((a Int) (b Int)) Int (- (* 2 (abs (left_over a b))) (abs b)))\n\
+             (define-fun round_down ((a Int) (b Int)) Int (quot a b))\n\
+             (define-fun round_half_up ((a Int) (b Int)) Int (ite (>= (half a b) 0) (away a b) (quot a b)))\n\
+             (define-fun round_half_even ((a Int) (b Int)) Int\n\
+               (ite (or (> (half a b) 0) (and (= (half a b) 0) (= (mod (quot a b) 2) 1))) (away a b) (quot a b)))\n",
         );
         let mut vars = Vec::new();
         for p in &f.params {
@@ -158,7 +164,7 @@ impl<'a> Translation<'a> {
     fn define(&mut self, ty: &Type, term: String) -> String {
         self.count += 1;
         let name = format!("t{}", self.count);
-        self.setup.push_str(&format!("(define-fun {name} () {ty} {term})\n"));
+        self.setup.push_str(&format!("(define-fun {name} () {} {term})\n", sort(ty)));
         name
     }
 
@@ -225,13 +231,42 @@ impl<'a> Translation<'a> {
         let need = |needs: &mut Vec<String>, what: String| needs.push(format!("(=> {reached} {what})"));
         match &e.kind {
             ExprKind::Int(n) => number(n),
+            ExprKind::Decimal(units, _) => number(units),
+            ExprKind::Widen(a) => {
+                let more = e.ty.places().expect("a number") - a.ty.places().expect("a number");
+                let a = self.expr(a, cx, reached, needs);
+                let term = self.define(&e.ty, format!("(* {a} {})", power_of_ten(more)));
+                if cx.code {
+                    need(needs, fits(&term));
+                }
+                term
+            }
+            ExprKind::Round(value, places, mode) => {
+                let (top, bottom, up, down) = if let ExprKind::Arith(Arith::Div, a, b) = &value.kind {
+                    let (up, down) = scales(a.ty.places().expect("a number"), b.ty.places().expect("a number"), *places);
+                    let a = self.expr(a, cx, reached, needs);
+                    let b = self.expr(b, cx, reached, needs);
+                    need(needs, format!("(not (= {b} 0))"));
+                    (a, b, up, down)
+                } else {
+                    let (up, down) = scales(value.ty.places().expect("a number"), 0, *places);
+                    (self.expr(value, cx, reached, needs), "1".into(), up, down)
+                };
+                let mut scale = |term: String, times: u32| if times == 0 { term } else { self.define(&Type::Int, format!("(* {term} {})", power_of_ten(times))) };
+                let (top, bottom) = (scale(top, up), scale(bottom, down));
+                let term = self.define(&e.ty, format!("(round_{mode} {top} {bottom})"));
+                if cx.code {
+                    need(needs, format!("(and {} {} {})", fits(&top), fits(&bottom), fits(&term)));
+                }
+                term
+            }
             ExprKind::Bool(b) => b.to_string(),
             ExprKind::Name(name) => cx.vars.iter().find(|(n, ..)| n == name).expect("checked name").2.clone(),
             ExprKind::Result => cx.result.expect("`result` is only used in `ensures`").to_string(),
             ExprKind::Not(a) => format!("(not {})", self.expr(a, cx, reached, needs)),
             ExprKind::Neg(a) => {
                 let a = self.expr(a, cx, reached, needs);
-                let term = self.define(&Type::Int, format!("(- {a})"));
+                let term = self.define(&e.ty, format!("(- {a})"));
                 if cx.code {
                     need(needs, fits(&term));
                 }
@@ -320,10 +355,18 @@ impl<'a> Translation<'a> {
     }
 
     fn declare(&mut self, name: &str, ty: &Type) {
-        self.setup.push_str(&format!("(declare-const {name} {ty})\n"));
-        if *ty == Type::Int {
+        self.setup.push_str(&format!("(declare-const {name} {})\n", sort(ty)));
+        if ty.places().is_some() {
             self.setup.push_str(&format!("(assert {})\n", fits(name)));
         }
+    }
+}
+
+/// The name of a type in Z3. A decimal is the whole number of its units.
+fn sort(ty: &Type) -> String {
+    match ty {
+        Type::Int | Type::Decimal(_) => "Int".into(),
+        Type::Bool => "Bool".into(),
     }
 }
 
@@ -471,9 +514,9 @@ fn read_model(text: &str, f: &Function) -> Option<Vec<Value>> {
         }
         input.push(match p.ty {
             Type::Bool => Value::Bool(word.parse().ok()?),
-            Type::Int => {
+            Type::Int | Type::Decimal(_) => {
                 let n: BigInt = word.parse().ok()?;
-                Value::Int(if negative { -n } else { n })
+                Value::number(if negative { -n } else { n }, p.ty.places().expect("a number"))
             }
         });
     }

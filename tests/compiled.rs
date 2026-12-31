@@ -5,6 +5,7 @@ mod common;
 use common::random::Writer;
 use common::*;
 use kavach::check::Compiled;
+use kavach::inputs::Inputs;
 use kavach::interp::Value;
 use kavach::wasm::{Binary, Ending, Program, compile};
 
@@ -55,17 +56,33 @@ fn random_programs_match() {
     let mut w = Writer::new(0xc0_1234_5678);
     let (mut returned, mut stopped) = (0, 0);
     for _ in 0..5_000 {
-        let f = function(&format!("fn f(a: Int, b: Int, flag: Bool) -> Int {}", w.body()));
+        let (head, body) = w.function();
+        let f = function(&format!("{head}{body}"));
         let mut program = f.compiled();
         assert_eq!(program.problem(), None);
-        for _ in 0..20 {
-            let mut pick = || if w.below(3) == 0 { EDGES[w.below(17) as usize] } else { w.below(21) as i64 - 10 };
-            let input = [int(pick()), int(pick()), Value::Bool(w.below(2) == 0)];
+        let step = 1 + w.below(200);
+        for input in Inputs::new(&f, Vec::new()).step_by(step).take(20) {
             if compare(&f, &mut program, &input) { returned += 1 } else { stopped += 1 }
         }
     }
     println!("{returned} runs returned and {stopped} stopped, all the same as the interpreter");
     assert!(returned > 10_000 && stopped > 10_000);
+}
+
+/// Rounding at every tie, sign and limit.
+#[test]
+fn rounding_matches_at_every_edge() {
+    for mode in ["down", "half_up", "half_even"] {
+        let f = function(&format!("fn f(a: Decimal(2), b: Decimal(1)) -> Decimal(2) {{ return round(a / b, 2, {mode}) }}"));
+        let g = function(&format!("fn f(a: Decimal(4), b: Int) -> Decimal(1) {{ return round(a + b, 1, {mode}) }}"));
+        let (mut f_compiled, mut g_compiled) = (f.compiled(), g.compiled());
+        for a in EDGES.into_iter().chain(-30..30).chain([5000, 15000, 25000, -5000, -15000, 4999, 5001]) {
+            for b in EDGES.into_iter().chain(-12..12) {
+                compare(&f, &mut f_compiled, &[Value::Decimal(a.into(), 2), Value::Decimal(b.into(), 1)]);
+                compare(&g, &mut g_compiled, &[Value::Decimal(a.into(), 4), int(b)]);
+            }
+        }
+    }
 }
 
 #[test]

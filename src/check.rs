@@ -2,7 +2,7 @@
 
 use crate::ast::*;
 use crate::saved::{Keys, Saved};
-use crate::inputs::{Inputs, shrink};
+use crate::inputs::{Inputs, shrink, size};
 use crate::interp::{Returned, Stop, StopKind, Value, fill_in, holds, run};
 use crate::solver::{self, Answer, Answers};
 use crate::wasm::{Ending, Program, compile};
@@ -295,7 +295,11 @@ fn check_with(project: &Project, f: &Function, program: &mut Program, answers: O
         for (k, seen) in tried.seen.into_iter().enumerate() {
             match seen {
                 Some(Seen::Passed) => passed[k] += 1,
-                Some(Seen::Broken) if broken[k].is_none() => broken[k] = Some(input.clone()),
+                Some(Seen::Broken) => {
+                    if broken[k].as_ref().is_none_or(|previous| size(&input) < size(previous)) {
+                        broken[k] = Some(input.clone());
+                    }
+                }
                 Some(Seen::Unclear(stop)) if unclear[k].is_none() => {
                     unclear[k] = Some(unclear_rule("ensures", f, &input, &stop));
                 }
