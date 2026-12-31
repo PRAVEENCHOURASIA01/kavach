@@ -82,11 +82,6 @@ pub fn ask(project: &Project, f: &Function) -> Answers {
     answers
 }
 
-/// Is there any input that satisfies this contract's `requires`?
-pub fn requires_impossible(f: &Function) -> bool {
-    audit(f).impossible
-}
-
 #[derive(Default)]
 pub struct Audit {
     pub impossible: bool,
