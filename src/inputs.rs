@@ -29,14 +29,15 @@ impl<'a> Inputs<'a> {
         queue.extend(hints);
         let edges = [0, 1, -1, i64::MAX, i64::MIN, i64::MAX - 1, i64::MIN + 1];
         queue.extend(grid(f, &edges, SMALL));
-        let pool = f.params.iter().filter_map(|p| leaf(&p.ty).places()).map(|places| (places, interesting(f, places))).collect();
+        let mut places = BTreeSet::new();
+        for p in &f.params { number_types(&p.ty, &mut places); }
+        let pool = places.into_iter().map(|places| (places, interesting(f, places))).collect();
         Inputs { f, queue: queue.into_iter(), pool, seen: HashSet::new(), random: Random(0x6b61_7661_6368) }
     }
 
     /// How many different inputs exist, if that is a small number.
     pub fn total(f: &Function) -> Option<usize> {
-        let only_bools = f.params.iter().all(|p| p.ty == Type::Bool);
-        (only_bools && f.params.len() < 20).then(|| 1 << f.params.len())
+        f.params.iter().try_fold(1usize, |n, p| n.checked_mul(finite_values(&p.ty)?))
     }
 
     fn random_number(&mut self, places: u32, so_far: &[Value]) -> i64 {
@@ -72,6 +73,11 @@ impl<'a> Inputs<'a> {
                 Value::number(self.random_number(places, so_far).into(), places)
             }
             Type::Bool => Value::Bool(self.random.below(2) == 1),
+            Type::Text => {
+                const CHARS: &[char] = &['a', 'b', '0', ' ', '\n', 'é', '中', '🪴'];
+                let len = self.random.below(16);
+                Value::Text((0..len).map(|_| CHARS[self.random.below(CHARS.len() as u64) as usize]).collect())
+            }
             Type::List(element) => {
                 let length = if depth >= 3 { 0 } else { self.random.below(if depth == 0 { 17 } else { 4 }) };
                 let mut items = Vec::new();
@@ -80,14 +86,38 @@ impl<'a> Inputs<'a> {
                 }
                 Value::List(items)
             }
+            Type::Data(data) => match &data.kind {
+                DataKind::Struct(fields) => Value::Record { name: data.name.clone(), fields: fields.iter()
+                    .map(|field| (field.name.clone(), self.random_value(&field.ty, &[], depth))).collect() },
+                DataKind::Enum(variants) => {
+                    let tag = self.random.below(variants.len() as u64) as usize;
+                    let variant = &variants[tag];
+                    Value::Variant { name: data.name.clone(), variant: variant.name.clone(), tag,
+                        fields: variant.fields.iter().map(|field| self.random_value(&field.ty, &[], depth)).collect() }
+                }
+            },
+            Type::Named(_) => unreachable!("resolved type"),
         }
     }
 }
 
-fn leaf(ty: &Type) -> &Type {
+fn number_types(ty: &Type, out: &mut BTreeSet<u32>) {
     match ty {
-        Type::List(element) => leaf(element),
-        ty => ty,
+        Type::List(element) => number_types(element, out),
+        Type::Data(data) => data.dependencies().for_each(|ty| number_types(ty, out)),
+        ty => out.extend(ty.places()),
+    }
+}
+
+fn finite_values(ty: &Type) -> Option<usize> {
+    let product = |fields: &[Param]| fields.iter().try_fold(1usize, |n, p| n.checked_mul(finite_values(&p.ty)?));
+    match ty {
+        Type::Bool => Some(2),
+        Type::Data(data) => match &data.kind {
+            DataKind::Struct(fields) => product(fields),
+            DataKind::Enum(variants) => variants.iter().try_fold(0usize, |n, variant| n.checked_add(product(&variant.fields)?)),
+        },
+        _ => None,
     }
 }
 
@@ -123,6 +153,9 @@ pub fn size(input: &[Value]) -> (BigUint, usize, Vec<BigUint>) {
             Value::Int(n) | Value::Decimal(n, _) => n.magnitude().clone(),
             Value::Bool(b) => BigUint::from(*b as u8),
             Value::List(items) => size(items).0 + items.len(),
+            Value::Text(text) => BigUint::from(text.chars().count()),
+            Value::Record { fields, .. } => size(&fields.iter().map(|(_, v)| v.clone()).collect::<Vec<_>>()).0,
+            Value::Variant { tag, fields, .. } => size(fields).0 + *tag,
         })
         .collect();
     let negatives = input.iter().filter(|v| v.units().is_some_and(|n| n.is_negative())).count();
@@ -154,6 +187,15 @@ fn simpler(input: &[Value]) -> Vec<Vec<Value>> {
         match value {
             Value::Bool(true) => out.push(with(&[(i, Value::Bool(false))])),
             Value::Bool(false) => {}
+            Value::Text(text) if !text.is_empty() => {
+                out.push(with(&[(i, Value::Text(String::new()))]));
+                for (offset, ch) in text.char_indices() {
+                    let mut shorter = text.clone();
+                    shorter.replace_range(offset..offset + ch.len_utf8(), "");
+                    out.push(with(&[(i, Value::Text(shorter))]));
+                }
+            }
+            Value::Text(_) => {}
             Value::List(items) if !items.is_empty() => {
                 out.push(with(&[(i, Value::List(Vec::new()))]));
                 for index in 0..items.len() {
@@ -166,6 +208,18 @@ fn simpler(input: &[Value]) -> Vec<Vec<Value>> {
                 }
             }
             Value::List(_) => {}
+            Value::Record { name, fields } => {
+                let values: Vec<_> = fields.iter().map(|(_, value)| value.clone()).collect();
+                for candidate in simpler(&values) {
+                    let fields = fields.iter().map(|(name, _)| name.clone()).zip(candidate).collect();
+                    out.push(with(&[(i, Value::Record { name: name.clone(), fields })]));
+                }
+            }
+            Value::Variant { name, variant, tag, fields } => {
+                for fields in simpler(fields) {
+                    out.push(with(&[(i, Value::Variant { name: name.clone(), variant: variant.clone(), tag: *tag, fields })]));
+                }
+            }
             Value::Int(n) | Value::Decimal(n, _) => {
                 // The same kind of number, with other units.
                 let like = |v: &Value, units: BigInt| if let Value::Decimal(_, places) = v { Value::Decimal(units, *places) } else { Value::Int(units) };
@@ -219,9 +273,29 @@ fn choices(ty: &Type, numbers: &[i64]) -> Vec<Value> {
     match ty {
         Type::Int | Type::Decimal(_) => numbers.iter().map(|n| Value::number((*n).into(), ty.places().expect("number"))).collect(),
         Type::Bool => vec![Value::Bool(false), Value::Bool(true)],
+        Type::Text => ["", "a", "ab", "0", " ", "\n", "é", "中", "🪴"].into_iter().map(|text| Value::Text(text.into())).collect(),
         Type::List(element) => std::iter::once(Value::List(Vec::new()))
             .chain(choices(element, numbers).into_iter().map(|item| Value::List(vec![item]))).collect(),
+        Type::Data(data) => match &data.kind {
+            DataKind::Struct(fields) => field_choices(fields, numbers).into_iter().map(|values| Value::Record {
+                name: data.name.clone(), fields: fields.iter().map(|p| p.name.clone()).zip(values).collect(),
+            }).collect(),
+            DataKind::Enum(variants) => variants.iter().enumerate().flat_map(|(tag, v)| field_choices(&v.fields, numbers).into_iter().map(move |fields| {
+                Value::Variant { name: data.name.clone(), variant: v.name.clone(), tag, fields }
+            })).collect(),
+        },
+        Type::Named(_) => unreachable!("resolved type"),
     }
+}
+
+fn field_choices(fields: &[Param], numbers: &[i64]) -> Vec<Vec<Value>> {
+    let mut rows = vec![Vec::new()];
+    for field in fields {
+        let options = choices(&field.ty, numbers);
+        rows = options.iter().flat_map(|item| rows.iter().map(move |row| [row.as_slice(), std::slice::from_ref(item)].concat()))
+            .take(64).collect();
+    }
+    rows
 }
 
 /// Numbers written in the function and its rules, their neighbours, and edges.
@@ -230,9 +304,10 @@ fn interesting(f: &Function, places: u32) -> Vec<i64> {
         match &e.kind {
             ExprKind::Int(n) => out.push((n.clone(), 0)),
             ExprKind::Decimal(n, places) => out.push((n.clone(), *places)),
-            ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::Result => {}
-            ExprKind::Call(_, args) | ExprKind::List(args) => args.iter().for_each(|e| expr(e, out)),
-            ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Round(a, ..) | ExprKind::Widen(a) | ExprKind::Len(a) => expr(a, out),
+            ExprKind::Bool(_) | ExprKind::Text(_) | ExprKind::Name(_) | ExprKind::Result => {}
+            ExprKind::Call(_, args) | ExprKind::List(args) | ExprKind::MakeVariant(_, _, args, _) => args.iter().for_each(|e| expr(e, out)),
+            ExprKind::MakeRecord(_, fields) => fields.iter().for_each(|(_, e)| expr(e, out)),
+            ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Round(a, ..) | ExprKind::Widen(a) | ExprKind::Len(a) | ExprKind::Field(a, ..) => expr(a, out),
             ExprKind::Arith(_, a, b) | ExprKind::And(a, b) | ExprKind::Or(a, b) | ExprKind::Implies(a, b)
             | ExprKind::Index(a, b) | ExprKind::Append(a, b) | ExprKind::Across { list: a, body: b, .. } => {
                 expr(a, out);
@@ -263,6 +338,10 @@ fn interesting(f: &Function, places: u32) -> Vec<i64> {
                     }
                     invariants.iter().for_each(|rule| expr(&rule.expr, out));
                     block(body, out);
+                }
+                Stmt::Match { value, arms, .. } => {
+                    expr(value, out);
+                    arms.iter().for_each(|arm| block(&arm.body, out));
                 }
             }
         }

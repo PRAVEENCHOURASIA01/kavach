@@ -1,7 +1,7 @@
 //! The WebAssembly list representation. A handle identifies an immutable
 //! sequence of raw Wasm values. Equal sequences have the same handle.
 
-use crate::ast::Type;
+use crate::ast::{DataKind, Type};
 use crate::interp::Value;
 use num_traits::ToPrimitive;
 use std::collections::HashMap;
@@ -81,10 +81,27 @@ impl Lists {
     fn encode_raw(&mut self, value: &Value) -> Result<i64, &'static str> {
         match value {
             Value::Bool(b) => Ok(i64::from(*b)),
+            Value::Text(text) => text.chars().try_fold(0, |handle, ch| self.append(handle, i64::from(u32::from(ch)))),
             Value::Int(n) | Value::Decimal(n, _) => n.to_i64().ok_or("an input is too big to store"),
             Value::List(items) => {
                 let mut handle = 0;
                 for item in items {
+                    let item = self.encode_raw(item)?;
+                    handle = self.append(handle, item)?;
+                }
+                Ok(handle)
+            }
+            Value::Record { fields, .. } => {
+                let mut handle = 0;
+                for (_, item) in fields {
+                    let item = self.encode_raw(item)?;
+                    handle = self.append(handle, item)?;
+                }
+                Ok(handle)
+            }
+            Value::Variant { tag, fields, .. } => {
+                let mut handle = self.append(0, *tag as i64)?;
+                for item in fields {
                     let item = self.encode_raw(item)?;
                     handle = self.append(handle, item)?;
                 }
@@ -107,6 +124,17 @@ impl Lists {
             Type::Bool => Err("the compiled program returned a value that is not Bool"),
             Type::Int => Ok(Value::Int(value.into())),
             Type::Decimal(places) => Ok(Value::Decimal(value.into(), *places)),
+            Type::Text => {
+                let mut chars = Vec::new();
+                let mut handle = value;
+                while handle != 0 {
+                    let node = self.node(handle)?;
+                    let ch = u32::try_from(node.last).ok().and_then(char::from_u32).ok_or("invalid compiled text scalar")?;
+                    chars.push(ch);
+                    handle = node.previous;
+                }
+                Ok(Value::Text(chars.into_iter().rev().collect()))
+            }
             Type::List(element) => {
                 let mut items = Vec::new();
                 let mut handle = value;
@@ -118,6 +146,25 @@ impl Lists {
                 items.reverse();
                 Ok(Value::List(items))
             }
+            Type::Data(data) => match &data.kind {
+                DataKind::Struct(fields) => {
+                    if self.len(value)? != fields.len() as i64 { return Err("compiled struct has the wrong field count"); }
+                    let fields = fields.iter().enumerate().map(|(i, field)| {
+                        Ok((field.name.clone(), self.decode_raw(self.get(value, i as i64)?, &field.ty)?))
+                    }).collect::<Result<_, &str>>()?;
+                    Ok(Value::Record { name: data.name.clone(), fields })
+                }
+                DataKind::Enum(variants) => {
+                    let tag = usize::try_from(self.get(value, 0)?).map_err(|_| "compiled enum has an invalid tag")?;
+                    let variant = variants.get(tag).ok_or("compiled enum has an invalid tag")?;
+                    if self.len(value)? != variant.fields.len() as i64 + 1 { return Err("compiled enum has the wrong field count"); }
+                    let fields = variant.fields.iter().enumerate().map(|(i, field)| {
+                        self.decode_raw(self.get(value, i as i64 + 1)?, &field.ty)
+                    }).collect::<Result<_, _>>()?;
+                    Ok(Value::Variant { name: data.name.clone(), variant: variant.name.clone(), tag, fields })
+                }
+            },
+            Type::Named(_) => Err("compiled type has not been resolved"),
         }
     }
 }

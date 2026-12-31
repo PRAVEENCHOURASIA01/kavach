@@ -120,8 +120,10 @@ impl Keys {
         for f in &project.functions {
             let contract = f.contract();
             let contracts: Vec<String> = f.calls.iter().map(|name| project.get(name).contract()).collect();
+            let types: Vec<String> = f.used_types.iter().map(|data| data.declaration()).collect();
             let mut parts = vec![tools, &f.source, &contract];
             parts.extend(contracts.iter().map(String::as_str));
+            parts.extend(types.iter().map(String::as_str));
             let proof = hash(&parts);
             let mut parts = vec![proof.as_str()];
             parts.extend(f.calls.iter().map(|name| keys.run[name].as_str()));

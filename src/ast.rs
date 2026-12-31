@@ -7,6 +7,7 @@ use num_bigint::BigInt;
 use num_traits::Signed;
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Pos {
@@ -19,10 +20,54 @@ pub enum Type {
     #[default]
     Int,
     Bool,
+    Text,
     /// An exact number with this many digits after the point. Never 0, because
     /// a decimal without places is an `Int`.
     Decimal(u32),
     List(Box<Type>),
+    Named(String),
+    Data(Arc<DataType>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DataType {
+    pub name: String,
+    pub file: String,
+    pub pos: Pos,
+    pub kind: DataKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DataKind {
+    Struct(Vec<Param>),
+    Enum(Vec<Variant>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Variant {
+    pub name: String,
+    pub fields: Vec<Param>,
+}
+
+impl DataType {
+    pub fn dependencies(&self) -> impl Iterator<Item = &Type> {
+        let fields: Vec<_> = match &self.kind {
+            DataKind::Struct(fields) => fields.iter().collect(),
+            DataKind::Enum(variants) => variants.iter().flat_map(|v| &v.fields).collect(),
+        };
+        fields.into_iter().map(|field| &field.ty)
+    }
+
+    pub fn declaration(&self) -> String {
+        let fields = |fields: &[Param]| fields.iter().map(|p| format!("{}: {}", p.name, p.ty)).collect::<Vec<_>>().join(", ");
+        match &self.kind {
+            DataKind::Struct(members) => format!("struct {} {{ {} }}", self.name, fields(members)),
+            DataKind::Enum(variants) => {
+                let variants = variants.iter().map(|v| if v.fields.is_empty() { v.name.clone() } else { format!("{}({})", v.name, fields(&v.fields)) }).collect::<Vec<_>>().join(", ");
+                format!("enum {} {{ {variants} }}", self.name)
+            }
+        }
+    }
 }
 
 /// The most places a stored decimal can have.
@@ -40,6 +85,15 @@ impl Type {
             Type::Int => Some(0),
             Type::Decimal(places) => Some(*places),
             _ => None,
+        }
+    }
+
+    pub fn contains_text(&self) -> bool {
+        match self {
+            Type::Text => true,
+            Type::List(element) => element.contains_text(),
+            Type::Data(data) => data.dependencies().any(Type::contains_text),
+            _ => false,
         }
     }
 }
@@ -105,6 +159,7 @@ pub enum ExprKind {
     /// `1.50` is 150 units with 2 places.
     Decimal(BigInt, u32),
     Bool(bool),
+    Text(String),
     Name(String),
     /// `result` inside an `ensures`.
     Result,
@@ -127,6 +182,9 @@ pub enum ExprKind {
     Index(Box<Expr>, Box<Expr>),
     Append(Box<Expr>, Box<Expr>),
     Across { kind: Across, name: String, list: Box<Expr>, body: Box<Expr> },
+    MakeRecord(String, Vec<(String, Expr)>),
+    MakeVariant(String, String, Vec<Expr>, usize),
+    Field(Box<Expr>, String, usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,7 +202,19 @@ pub enum Stmt {
     Assign { name: String, value: Expr, pos: Pos },
     If { cond: Expr, then: Vec<Stmt>, otherwise: Option<Vec<Stmt>>, pos: Pos },
     Loop { range: LoopRange, invariants: Vec<Rule>, body: Vec<Stmt>, pos: Pos },
+    Match { value: Expr, arms: Vec<Arm>, pos: Pos },
     Return { value: Expr, pos: Pos },
+}
+
+#[derive(Clone, Debug)]
+pub struct Arm {
+    pub enum_name: String,
+    pub variant: String,
+    pub bindings: Vec<String>,
+    pub types: Vec<Type>,
+    pub tag: usize,
+    pub body: Vec<Stmt>,
+    pub pos: Pos,
 }
 
 #[derive(Clone, Debug)]
@@ -160,7 +230,7 @@ impl Stmt {
     pub fn pos(&self) -> Pos {
         match self {
             Stmt::Declare { pos, .. } | Stmt::Assign { pos, .. } | Stmt::If { pos, .. }
-            | Stmt::Loop { pos, .. } | Stmt::Return { pos, .. } => *pos,
+            | Stmt::Loop { pos, .. } | Stmt::Match { pos, .. } | Stmt::Return { pos, .. } => *pos,
         }
     }
 
@@ -177,6 +247,9 @@ impl Stmt {
                     visit(invariants);
                     Self::visit_loops(body, visit);
                 }
+                Stmt::Match { arms, .. } => {
+                    for arm in arms { Self::visit_loops(&arm.body, visit); }
+                }
                 _ => {}
             }
         }
@@ -190,7 +263,7 @@ pub struct Rule {
     pub expr: Expr,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Param {
     pub name: String,
     pub ty: Type,
@@ -217,6 +290,10 @@ pub struct Function {
     pub missing_code: Option<String>,
     /// Whether the contract uses a collection rule without an SMT translation.
     pub collection_rules: bool,
+    pub uses_text: bool,
+    /// User-defined types included in the signed contract and in code.
+    pub contract_types: Vec<Arc<DataType>>,
+    pub used_types: Vec<Arc<DataType>>,
 }
 
 /// Everything in a folder.
@@ -226,6 +303,7 @@ pub struct Project {
     pub functions: Vec<Function>,
     /// Where each function is in the list. Filled in by the type checker.
     pub index: HashMap<String, usize>,
+    pub data_types: Vec<DataType>,
 }
 
 impl Project {
@@ -261,6 +339,9 @@ impl Function {
                 text.push_str(&format!("\n  {word} {rule}"));
             }
         }
+        for data in &self.contract_types {
+            text.push_str(&format!("\n  uses {}", data.declaration()));
+        }
         text
     }
 }
@@ -275,7 +356,7 @@ impl Rule {
 impl fmt::Display for Rule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(label) = &self.label {
-            write!(f, "\"{label}\": ")?;
+            write!(f, "{}: ", quoted(label))?;
         }
         write!(f, "{}", self.expr)
     }
@@ -286,8 +367,11 @@ impl fmt::Display for Type {
         f.write_str(match self {
             Type::Int => "Int",
             Type::Bool => "Bool",
+            Type::Text => "Text",
             Type::Decimal(places) => return write!(f, "Decimal({places})"),
             Type::List(element) => return write!(f, "List({element})"),
+            Type::Named(name) => name,
+            Type::Data(data) => &data.name,
         })
     }
 }
@@ -341,7 +425,7 @@ impl Expr {
             ExprKind::Neg(_) => 8,
             ExprKind::Int(n) | ExprKind::Decimal(n, _) if n.is_negative() => 8,
             ExprKind::Widen(a) => a.strength(),
-            ExprKind::Index(..) => 9,
+            ExprKind::Index(..) | ExprKind::Field(..) => 9,
             _ => 10,
         }
     }
@@ -368,6 +452,7 @@ impl Expr {
                 write!(f, ", {places}, {mode})")
             }
             ExprKind::Bool(b) => write!(f, "{b}"),
+            ExprKind::Text(text) => f.write_str(&quoted(text)),
             ExprKind::Name(name) => f.write_str(name),
             ExprKind::Result => f.write_str("result"),
             ExprKind::Neg(a) => {
@@ -416,6 +501,30 @@ impl Expr {
             }
             ExprKind::Append(list, value) => write!(f, "push({list}, {value})"),
             ExprKind::Across { kind, name, list, body } => write!(f, "{}({name} in {list}: {body})", kind.word()),
+            ExprKind::MakeRecord(name, fields) => {
+                write!(f, "{name} {{ ")?;
+                for (i, (name, value)) in fields.iter().enumerate() {
+                    if i > 0 { f.write_str(", ")?; }
+                    write!(f, "{name}: {value}")?;
+                }
+                f.write_str(" }")
+            }
+            ExprKind::MakeVariant(name, variant, args, _) => {
+                write!(f, "{name}.{variant}")?;
+                if !args.is_empty() {
+                    f.write_str("(")?;
+                    for (i, value) in args.iter().enumerate() {
+                        if i > 0 { f.write_str(", ")?; }
+                        value.print(f, 0)?;
+                    }
+                    f.write_str(")")?;
+                }
+                Ok(())
+            }
+            ExprKind::Field(record, name, _) => {
+                record.print(f, 9)?;
+                write!(f, ".{name}")
+            }
         }
     }
 }
@@ -424,6 +533,10 @@ impl fmt::Display for Expr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.print(f, 0)
     }
+}
+
+pub fn quoted(text: &str) -> String {
+    serde_json::to_string(text).expect("text has a JSON string representation")
 }
 
 /// A mistake in the source, in plain words, with a way to fix it.

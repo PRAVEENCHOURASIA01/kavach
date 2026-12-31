@@ -4,7 +4,7 @@
 //! through small helper functions that check first. When something goes wrong,
 //! the program writes down what and where, and then stops.
 
-use crate::ast::{self, Arith, Cmp, Expr, ExprKind, Function, LOOP_LIMIT, LoopRange, Pos, Project, Rounding, Stmt, Type};
+use crate::ast::{self, Arith, Arm, Cmp, Expr, ExprKind, Function, LOOP_LIMIT, LoopRange, Pos, Project, Rounding, Stmt, Type};
 use crate::interp::{StopKind, Value, scales};
 use crate::wasm_values::{Lists, MODULE as VALUES};
 use num_traits::ToPrimitive;
@@ -105,8 +105,9 @@ pub fn compile(project: &Project) -> Binary {
 
 fn wasm_type(ty: &Type) -> ValType {
     match ty {
-        Type::Int | Type::Decimal(_) | Type::List(_) => ValType::I64,
+        Type::Int | Type::Decimal(_) | Type::List(_) | Type::Data(_) | Type::Text => ValType::I64,
         Type::Bool => ValType::I32,
+        Type::Named(_) => unreachable!("checked type"),
     }
 }
 
@@ -310,6 +311,7 @@ impl Writer<'_> {
                     self.sink().end();
                 }
                 Stmt::Loop { range, body, pos, .. } => self.loop_code(range, body, *pos),
+                Stmt::Match { value, arms, .. } => self.match_code(value, arms),
                 Stmt::Return { value, .. } => {
                     self.expr(value);
                     self.sink().return_();
@@ -317,6 +319,28 @@ impl Writer<'_> {
             }
         }
         self.vars.truncate(outer);
+    }
+
+    fn match_code(&mut self, value: &Expr, arms: &[Arm]) {
+        let record = self.local(&value.ty);
+        let tag = self.local(&Type::Int);
+        self.expr(value);
+        self.sink().local_tee(record).i64_const(0).call(LIST_GET).local_set(tag).block(BlockType::Empty);
+        let outer = self.vars.len();
+        for arm in arms {
+            self.sink().local_get(tag).i64_const(arm.tag as i64).i64_eq().if_(BlockType::Empty);
+            for (i, (name, ty)) in arm.bindings.iter().zip(&arm.types).enumerate() {
+                let slot = self.local(ty);
+                self.sink().local_get(record).i64_const(i as i64 + 1).call(LIST_GET);
+                self.unpack(ty);
+                self.sink().local_set(slot);
+                self.vars.push((name.clone(), ty.clone(), slot));
+            }
+            self.block(&arm.body);
+            self.vars.truncate(outer);
+            self.sink().br(1).end();
+        }
+        self.sink().unreachable().end();
     }
 
     fn loop_code(&mut self, range: &LoopRange, body: &[Stmt], pos: Pos) {
@@ -372,12 +396,37 @@ impl Writer<'_> {
             ExprKind::Bool(b) => {
                 self.sink().i32_const(*b as i32);
             }
+            ExprKind::Text(text) => {
+                self.sink().i64_const(0);
+                for ch in text.chars() {
+                    self.sink().i64_const(i64::from(u32::from(ch))).call(LIST_APPEND);
+                }
+            }
             ExprKind::List(items) => {
                 self.sink().i64_const(0);
                 for item in items {
                     self.list_item(item);
                     self.sink().call(LIST_APPEND);
                 }
+            }
+            ExprKind::MakeRecord(_, fields) => {
+                self.sink().i64_const(0);
+                for (_, value) in fields {
+                    self.list_item(value);
+                    self.sink().call(LIST_APPEND);
+                }
+            }
+            ExprKind::MakeVariant(_, _, fields, tag) => {
+                self.sink().i64_const(0).i64_const(*tag as i64).call(LIST_APPEND);
+                for value in fields {
+                    self.list_item(value);
+                    self.sink().call(LIST_APPEND);
+                }
+            }
+            ExprKind::Field(record, _, index) => {
+                self.expr(record);
+                self.sink().i64_const(*index as i64).call(LIST_GET);
+                self.unpack(&e.ty);
             }
             ExprKind::Len(list) => {
                 self.expr(list);
@@ -477,9 +526,15 @@ impl Writer<'_> {
             .local_get(index_slot).local_get(list_slot).call(LIST_LEN).i64_ge_s().i32_or()
             .if_(BlockType::Empty).i32_const(OUT_OF_RANGE).i32_const(place).call(STOP).end()
             .local_get(list_slot).local_get(index_slot).call(LIST_GET);
-        if *ty == Type::Bool {
-            self.sink().i32_wrap_i64();
+        if list.ty == Type::Text {
+            let scalar = self.local(&Type::Int);
+            self.sink().local_set(scalar).i64_const(0).local_get(scalar).call(LIST_APPEND);
         }
+        self.unpack(ty);
+    }
+
+    fn unpack(&mut self, ty: &Type) {
+        if *ty == Type::Bool { self.sink().i32_wrap_i64(); }
     }
 
     /// Multiply the number on the stack by ten this many times.
@@ -527,8 +582,8 @@ impl Writer<'_> {
     fn compare(&mut self, op: Cmp, ty: &Type) {
         let mut c = self.sink();
         match (op, ty) {
-            (Cmp::Eq, Type::Int | Type::Decimal(_) | Type::List(_)) => c.i64_eq(),
-            (Cmp::Ne, Type::Int | Type::Decimal(_) | Type::List(_)) => c.i64_ne(),
+            (Cmp::Eq, Type::Int | Type::Decimal(_) | Type::List(_) | Type::Data(_) | Type::Text) => c.i64_eq(),
+            (Cmp::Ne, Type::Int | Type::Decimal(_) | Type::List(_) | Type::Data(_) | Type::Text) => c.i64_ne(),
             (Cmp::Lt, Type::Int | Type::Decimal(_)) => c.i64_lt_s(),
             (Cmp::Le, Type::Int | Type::Decimal(_)) => c.i64_le_s(),
             (Cmp::Gt, Type::Int | Type::Decimal(_)) => c.i64_gt_s(),

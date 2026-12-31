@@ -3,11 +3,106 @@
 
 use crate::ast::*;
 use num_traits::ToPrimitive;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+type DataTypes = HashMap<String, Arc<DataType>>;
+
+fn resolve(ty: &mut Type, lookup: &mut impl FnMut(&str) -> Result<Arc<DataType>, String>) -> Result<(), String> {
+    match ty {
+        Type::Named(name) => *ty = Type::Data(lookup(name)?),
+        Type::List(element) => resolve(element, lookup)?,
+        _ => {}
+    }
+    Ok(())
+}
+
+fn collect_types(ty: &Type, found: &mut Vec<Arc<DataType>>) {
+    match ty {
+        Type::List(element) => collect_types(element, found),
+        Type::Data(data) if !found.iter().any(|d| d.name == data.name) => {
+            for dependency in data.dependencies() { collect_types(dependency, found); }
+            found.push(data.clone());
+        }
+        _ => {}
+    }
+}
+
+fn resolve_data(name: &str, definitions: &HashMap<String, &DataType>, ready: &mut DataTypes, path: &mut Vec<String>) -> Result<Arc<DataType>, String> {
+    if let Some(data) = ready.get(name) { return Ok(data.clone()); }
+    let mut data = (*definitions.get(name).ok_or_else(|| format!("`{name}` is not a type"))?).clone();
+    if path.len() >= 48 || path.iter().any(|n| n == name) {
+        return Err(format!("`{name}` is part of a recursive or deeply nested data type"));
+    }
+    path.push(name.into());
+    let mut names = HashSet::new();
+    let mut fields = |fields: &mut [Param]| {
+        let mut names = HashSet::new();
+        for field in fields {
+            if !field.name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_') || !names.insert(field.name.clone()) {
+                return Err(format!("`{}` must be a unique field name beginning with a lowercase letter or `_`", field.name));
+            }
+            resolve(&mut field.ty, &mut |dependency| resolve_data(dependency, definitions, ready, path))?;
+        }
+        Ok(())
+    };
+    match &mut data.kind {
+        DataKind::Struct(members) if !members.is_empty() => fields(members)?,
+        DataKind::Enum(variants) if !variants.is_empty() => {
+            for variant in variants {
+                if !variant.name.starts_with(|c: char| c.is_ascii_uppercase()) || !names.insert(variant.name.clone()) {
+                    return Err(format!("`{}` must be a unique variant beginning with an uppercase letter", variant.name));
+                }
+                fields(&mut variant.fields)?;
+            }
+        }
+        _ => return Err(format!("`{name}` must have at least one member")),
+    }
+    path.pop();
+    let data = Arc::new(data);
+    ready.insert(name.into(), data.clone());
+    Ok(data)
+}
+
+fn data_types(project: &Project) -> Result<DataTypes, Problem> {
+    let mut definitions = HashMap::new();
+    let problem = |data: &DataType, message| Problem {
+        file: data.file.clone(), line: data.pos.line, column: data.pos.col, message,
+        fix: "use unique, defined, non-recursive types and member names".into(),
+    };
+    for data in &project.data_types {
+        if matches!(data.name.as_str(), "Int" | "Bool" | "Decimal" | "List" | "Text") || definitions.insert(data.name.clone(), data).is_some() {
+            return Err(problem(data, format!("The type name `{}` is already used", data.name)));
+        }
+    }
+    let mut ready = HashMap::new();
+    for data in &project.data_types {
+        resolve_data(&data.name, &definitions, &mut ready, &mut Vec::new()).map_err(|message| problem(data, message))?;
+    }
+    Ok(ready)
+}
 
 /// Check a whole project, and put called functions before their callers.
 pub fn check(project: &mut Project) -> Vec<Problem> {
     let mut problems = Vec::new();
+    let data_types = match data_types(project) {
+        Ok(types) => types,
+        Err(problem) => return vec![problem],
+    };
+    let mut lookup = |name: &str| data_types.get(name).cloned().ok_or_else(|| format!("`{name}` is not a type"));
+    for f in &mut project.functions {
+        for (ty, pos) in f.params.iter_mut().map(|p| (&mut p.ty, p.pos)).chain([(&mut f.returns, f.pos)]) {
+            if let Err(message) = resolve(ty, &mut lookup) {
+                problems.push(Problem { file: f.file.clone(), line: pos.line, column: pos.col, message,
+                    fix: "use a defined type, `Int`, `Decimal(2)`, `Bool` or `List(Int)`".into() });
+            }
+        }
+        if data_types.contains_key(&f.name) {
+            problems.push(Problem { file: f.file.clone(), line: f.pos.line, column: f.pos.col,
+                message: format!("`{}` is already used by a type", f.name), fix: "rename the function".into() });
+        }
+    }
+    if !problems.is_empty() { return problems; }
     let mut functions: HashMap<String, Signature> = HashMap::new();
     for f in &project.functions {
         let signature = Signature { params: f.params.clone(), returns: f.returns.clone(), file: f.file.clone(), line: f.pos.line };
@@ -27,14 +122,19 @@ pub fn check(project: &mut Project) -> Vec<Problem> {
             file: f.file.clone(),
             returns: f.returns.clone(),
             functions: &functions,
+            data_types: &data_types,
+            used_types: Vec::new(),
             vars: Vec::new(),
             calls: Vec::new(),
             collection_rules: false,
+            uses_text: f.returns.contains_text() || f.params.iter().any(|param| param.ty.contains_text()),
             problems: &mut problems,
             place: Place::Code,
         };
         c.function(f);
         f.collection_rules = c.collection_rules;
+        f.uses_text = c.uses_text;
+        f.used_types = c.used_types;
         f.calls = c.calls;
     }
     if problems.is_empty() {
@@ -125,9 +225,12 @@ struct Checker<'a> {
     file: String,
     returns: Type,
     functions: &'a HashMap<String, Signature>,
+    data_types: &'a DataTypes,
+    used_types: Vec<Arc<DataType>>,
     vars: Vec<Var>,
     calls: Vec<String>,
     collection_rules: bool,
+    uses_text: bool,
     problems: &'a mut Vec<Problem>,
     place: Place,
 }
@@ -145,14 +248,20 @@ fn widen(e: &mut Expr, ty: &Type) {
 pub fn check_value(value: &mut Expr, ty: &Type) -> Result<(), Problem> {
     let mut problems = Vec::new();
     let functions = HashMap::new();
+    let mut visible = Vec::new();
+    collect_types(ty, &mut visible);
+    let data_types = visible.into_iter().map(|data| (data.name.clone(), data)).collect();
     let mut c = Checker {
         name: String::new(),
         file: "input".into(),
         returns: Type::Int,
         functions: &functions,
+        data_types: &data_types,
+        used_types: Vec::new(),
         vars: Vec::new(),
         calls: Vec::new(),
         collection_rules: false,
+        uses_text: false,
         problems: &mut problems,
         place: Place::Requires,
     };
@@ -175,7 +284,9 @@ impl Checker<'_> {
     }
 
     fn function(&mut self, f: &mut Function) {
+        collect_types(&f.returns, &mut self.used_types);
         for p in &f.params {
+            collect_types(&p.ty, &mut self.used_types);
             self.declare(Var { name: p.name.clone(), ty: p.ty.clone(), mutable: false, param: true }, p.pos);
         }
         for (place, rules) in [(Place::Requires, &mut f.requires), (Place::Ensures, &mut f.ensures)] {
@@ -184,6 +295,8 @@ impl Checker<'_> {
                 self.expect(&mut rule.expr, &Type::Bool, "A rule must be true or false");
             }
         }
+        f.contract_types = self.used_types.clone();
+        f.contract_types.sort_by(|a, b| a.name.cmp(&b.name));
         self.place = Place::Code;
         if let Some(body) = &mut f.body
             && !self.block(body)
@@ -197,6 +310,8 @@ impl Checker<'_> {
             self.report(pos, format!("The name `{}` is already used here", var.name), "choose another name; in Kavach no name can hide another");
         } else if self.functions.contains_key(&var.name) {
             self.report(pos, format!("`{}` is already the name of a function", var.name), "choose another name; in Kavach no name can hide another");
+        } else if self.data_types.contains_key(&var.name) {
+            self.report(pos, format!("`{}` is already the name of a type", var.name), "choose another name");
         }
         self.vars.push(var);
     }
@@ -220,7 +335,13 @@ impl Checker<'_> {
         match stmt {
             Stmt::Declare { name, mutable, ty, value, pos } => {
                 let found = match ty {
-                    Some(ty) => self.expect(value, ty, &format!("`{name}` is declared as {ty}")).or(Some(ty.clone())),
+                    Some(ty) => match resolve(ty, &mut |n| self.data_types.get(n).cloned().ok_or_else(|| format!("`{n}` is not a type"))) {
+                        Ok(()) => self.expect(value, ty, &format!("`{name}` is declared as {ty}")).or(Some(ty.clone())),
+                        Err(message) => {
+                            self.report(*pos, message, "use a type defined in this project");
+                            self.expr(value)
+                        }
+                    },
                     None => self.expr(value),
                 };
                 // On an error, carry on with a guess so later lines are still checked.
@@ -272,12 +393,52 @@ impl Checker<'_> {
                 self.vars.truncate(outer);
                 false
             }
+            Stmt::Match { value, arms, pos } => self.match_arms(value, arms, *pos),
             Stmt::Return { value, .. } => {
                 let ty = self.returns.clone();
                 self.expect(value, &ty, &format!("`{}` returns {ty}", self.name));
                 true
             }
         }
+    }
+
+    fn match_arms(&mut self, value: &mut Expr, arms: &mut [Arm], pos: Pos) -> bool {
+        let Some(ty) = self.expr(value) else { return false };
+        let Type::Data(data) = ty else {
+            self.report(pos, format!("`match` needs an enum value, but `{value}` is {ty}"), "use `if` to check other values");
+            return false;
+        };
+        let DataKind::Enum(variants) = &data.kind else {
+            self.report(pos, format!("`{}` is a struct", data.name), "match an enum value or read the struct's fields");
+            return false;
+        };
+        let mut seen = HashSet::new();
+        let mut returns = true;
+        for arm in arms {
+            let Some((tag, variant)) = variants.iter().enumerate().find(|(_, v)| v.name == arm.variant && data.name == arm.enum_name) else {
+                self.report(arm.pos, format!("`{}.{}` is not a variant of `{}`", arm.enum_name, arm.variant, data.name), "use a variant declared by this enum");
+                continue;
+            };
+            arm.tag = tag;
+            if !seen.insert(tag) {
+                self.report(arm.pos, format!("`{}.{}` is already matched", data.name, arm.variant), "remove the duplicate arm");
+            }
+            if arm.bindings.len() != variant.fields.len() {
+                self.report(arm.pos, format!("`{}.{}` has {} fields", data.name, arm.variant, variant.fields.len()), "give each field a name in this arm");
+            }
+            let outer = self.vars.len();
+            arm.types = variant.fields.iter().map(|f| f.ty.clone()).collect();
+            for (binding, ty) in arm.bindings.iter().zip(&arm.types) {
+                self.declare(Var { name: binding.clone(), ty: ty.clone(), mutable: false, param: false }, arm.pos);
+            }
+            returns &= self.block(&mut arm.body);
+            self.vars.truncate(outer);
+        }
+        if let Some((_, missing)) = variants.iter().enumerate().find(|(tag, _)| !seen.contains(tag)) {
+            self.report(pos, format!("`match` is missing `{}.{}`", data.name, missing.name), "add one arm for every variant");
+            return false;
+        }
+        returns
     }
 
     fn unknown(&mut self, name: &str, pos: Pos, extra: &str) {
@@ -294,6 +455,8 @@ impl Checker<'_> {
                 ok &= self.expect(item, element, why).is_some();
             }
             e.ty = wanted.clone();
+            self.uses_text |= wanted.contains_text();
+            collect_types(wanted, &mut self.used_types);
             return ok.then(|| wanted.clone());
         }
         let found = self.expr(e)?;
@@ -330,6 +493,8 @@ impl Checker<'_> {
 
     fn expr(&mut self, e: &mut Expr) -> Checked {
         let ty = self.type_of(e)?;
+        self.uses_text |= ty.contains_text();
+        collect_types(&ty, &mut self.used_types);
         e.ty = ty.clone();
         Some(ty)
     }
@@ -347,6 +512,58 @@ impl Checker<'_> {
     fn type_of(&mut self, e: &mut Expr) -> Checked {
         let (pos, shown) = (e.pos, e.to_string());
         match &mut e.kind {
+            ExprKind::MakeRecord(name, args) => {
+                let Some(data) = self.data_types.get(name).cloned() else {
+                    self.report(pos, format!("There is no struct named `{name}`"), "use a declared struct type");
+                    return None;
+                };
+                let DataKind::Struct(fields) = &data.kind else {
+                    self.report(pos, format!("`{name}` is an enum"), "name a variant, like `Plan.Pro`");
+                    return None;
+                };
+                let names: Vec<_> = fields.iter().map(|p| p.name.as_str()).collect();
+                if !args.iter().map(|(name, _)| name.as_str()).eq(names.iter().copied()) {
+                    self.report(pos, format!("`{name}` needs fields in this order: {}", names.join(", ")), "supply every named field in declaration order");
+                    return None;
+                }
+                let mut ok = true;
+                for ((_, arg), field) in args.iter_mut().zip(fields) {
+                    ok &= self.expect(arg, &field.ty, &format!("`{name}.{}` must be {}", field.name, field.ty)).is_some();
+                }
+                ok.then_some(Type::Data(data))
+            }
+            ExprKind::MakeVariant(name, variant, args, tag) => {
+                let data = self.data_types.get(name).cloned();
+                let variant_def = data.as_ref().and_then(|d| match &d.kind {
+                    DataKind::Enum(variants) => variants.iter().enumerate().find(|(_, v)| v.name == *variant),
+                    _ => None,
+                });
+                let Some((index, variant_def)) = variant_def else {
+                    self.report(pos, format!("There is no enum variant `{name}.{variant}`"), "use an enum variant exactly as declared");
+                    return None;
+                };
+                *tag = index;
+                if args.len() != variant_def.fields.len() {
+                    self.report(pos, format!("`{name}.{variant}` takes {} fields", variant_def.fields.len()), "supply the fields in declaration order");
+                    return None;
+                }
+                let mut ok = true;
+                for (arg, field) in args.iter_mut().zip(&variant_def.fields) {
+                    ok &= self.expect(arg, &field.ty, &format!("`{name}.{variant}` needs {} for `{}`", field.ty, field.name)).is_some();
+                }
+                ok.then(|| Type::Data(data.expect("variant has an enum type")))
+            }
+            ExprKind::Field(record, member, index) => {
+                let ty = self.expr(record)?;
+                if let Type::Data(data) = &ty
+                    && let DataKind::Struct(fields) = &data.kind
+                    && let Some((i, field)) = fields.iter().enumerate().find(|(_, field)| field.name == *member) {
+                    *index = i;
+                    return Some(field.ty.clone());
+                }
+                self.report(pos, format!("`{ty}` has no field `{member}`"), "choose a declared struct field or use `match` for enum variants");
+                None
+            }
             ExprKind::Int(n) => {
                 if self.place == Place::Code && n.to_i64().is_none() {
                     let message = format!("`{n}` does not fit in Int");
@@ -375,9 +592,23 @@ impl Checker<'_> {
                 }
                 ok.then(|| Type::List(Box::new(ty)))
             }
-            ExprKind::Len(list) => self.list_element(list, "`len` needs a list").map(|_| Type::Int),
+            ExprKind::Text(_) => Some(Type::Text),
+            ExprKind::Len(list) => match self.expr(list)? {
+                Type::List(_) | Type::Text => Some(Type::Int),
+                ty => {
+                    self.report(pos, format!("`len` needs a list or Text, but `{list}` is {ty}"), "supply a list or text value");
+                    None
+                }
+            },
             ExprKind::Index(list, index) => {
-                let element = self.list_element(list, "Indexing needs a list");
+                let element = match self.expr(list)? {
+                    Type::List(element) => Some(*element),
+                    Type::Text => Some(Type::Text),
+                    ty => {
+                        self.report(pos, format!("`{list}` is {ty}, which cannot be indexed"), "index a list or a text value");
+                        None
+                    }
+                };
                 self.expect(index, &Type::Int, "A list index must be an Int")?;
                 element
             }

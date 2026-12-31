@@ -8,6 +8,7 @@ use crate::interp::{Value, scales};
 use num_bigint::BigInt;
 use num_traits::Signed;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -49,6 +50,11 @@ impl Answers {
 }
 
 pub fn ask(project: &Project, f: &Function) -> Answers {
+    if f.uses_text || f.calls.iter().any(|name| project.index.get(name).is_some_and(|&i| project.functions[i].uses_text)) {
+        let unsupported = || Answer::Unknown("text is checked with generated inputs".into());
+        return Answers { impossible: unsupported(), requires_clear: unsupported(), safe: unsupported(),
+            ensures: f.ensures.iter().map(|_| unsupported()).collect() };
+    }
     if f.collection_rules || f.calls.iter().any(|name| project.index.get(name).is_some_and(|&i| project.functions[i].collection_rules)) {
         let unsupported = || Answer::Unknown("this contract uses a collection rule without an SMT translation".into());
         return Answers { impossible: unsupported(), requires_clear: unsupported(), safe: unsupported(),
@@ -140,6 +146,17 @@ impl<'a> Translation<'a> {
              (define-fun round_half_even ((a Int) (b Int)) Int\n\
                (ite (or (> (half a b) 0) (and (= (half a b) 0) (= (mod (quot a b) 2) 1))) (away a b) (quot a b)))\n",
         );
+        let mut declared = HashSet::new();
+        for data in &f.used_types {
+            t.declare_data(data, &mut declared);
+        }
+        if include_body && f.body.is_some() {
+            for name in &f.calls {
+                for data in &project.get(name).contract_types {
+                    t.declare_data(data, &mut declared);
+                }
+            }
+        }
         let mut vars = Vec::new();
         for p in &f.params {
             let name = format!("in_{}", p.name);
@@ -200,6 +217,28 @@ impl<'a> Translation<'a> {
                     return None;
                 }
                 Stmt::Loop { .. } => unreachable!("functions containing loops are tested"),
+                Stmt::Match { value, arms, .. } => {
+                    let Type::Data(data) = &value.ty else { unreachable!("checked enum") };
+                    let term = self.code(value, &state);
+                    let term = self.define(&value.ty, term);
+                    let mut combined = None;
+                    for arm in arms {
+                        let cond = self.define(&Type::Bool, format!("((_ is {}) {term})", constructor(data, arm.tag)));
+                        let reached = self.define(&Type::Bool, format!("(and {} {cond})", state.reached));
+                        let mut branch = State { reached, ..state.clone() };
+                        let outer = branch.vars.len();
+                        for (i, (name, ty)) in arm.bindings.iter().zip(&arm.types).enumerate() {
+                            let field = self.define(ty, format!("({} {term})", selector(data, arm.tag, i)));
+                            branch.vars.push((name.clone(), ty.clone(), field));
+                        }
+                        let branch = self.block(&arm.body, branch).map(|mut out| {
+                            out.vars.truncate(outer);
+                            out
+                        });
+                        combined = self.merge(&cond, branch, combined);
+                    }
+                    state = combined?;
+                }
                 Stmt::If { cond, then, otherwise, .. } => {
                     let cond = self.code(cond, &state);
                     let cond = self.define(&Type::Bool, cond);
@@ -211,23 +250,27 @@ impl<'a> Translation<'a> {
                         Some(block) => self.block(block, b),
                         None => Some(b),
                     };
-                    state = match (a, b) {
-                        (None, None) => return None,
-                        (Some(one), None) | (None, Some(one)) => one,
-                        (Some(a), Some(b)) => {
-                            let mut vars = Vec::new();
-                            for ((name, ty, x), (_, _, y)) in a.vars.into_iter().zip(b.vars) {
-                                let term = if x == y { x } else { self.define(&ty, format!("(ite {cond} {x} {y})")) };
-                                vars.push((name, ty, term));
-                            }
-                            State { vars, reached: self.define(&Type::Bool, format!("(or {} {})", a.reached, b.reached)) }
-                        }
-                    };
+                    state = self.merge(&cond, a, b)?;
                 }
             }
         }
         state.vars.truncate(outer);
         Some(state)
+    }
+
+    fn merge(&mut self, cond: &str, yes: Option<State>, no: Option<State>) -> Option<State> {
+        match (yes, no) {
+            (None, None) => None,
+            (Some(one), None) | (None, Some(one)) => Some(one),
+            (Some(a), Some(b)) => {
+                let mut vars = Vec::new();
+                for ((name, ty, x), (_, _, y)) in a.vars.into_iter().zip(b.vars) {
+                    let term = if x == y { x } else { self.define(&ty, format!("(ite {cond} {x} {y})")) };
+                    vars.push((name, ty, term));
+                }
+                Some(State { vars, reached: self.define(&Type::Bool, format!("(or {} {})", a.reached, b.reached)) })
+            }
+        }
     }
 
     fn code(&mut self, e: &Expr, state: &State) -> String {
@@ -299,6 +342,22 @@ impl<'a> Translation<'a> {
                 format!("(seq.++ {list} (seq.unit {item}))")
             }
             ExprKind::Across { .. } => unreachable!("collection rules use generated testing"),
+            ExprKind::Text(_) => unreachable!("text is tested"),
+            ExprKind::MakeRecord(_, fields) => {
+                let Type::Data(data) = &e.ty else { unreachable!("checked record") };
+                let args = fields.iter().map(|(_, value)| self.expr(value, cx, reached, needs)).collect::<Vec<_>>();
+                application(&constructor(data, 0), &args)
+            }
+            ExprKind::MakeVariant(_, _, fields, tag) => {
+                let Type::Data(data) = &e.ty else { unreachable!("checked enum") };
+                let args = fields.iter().map(|value| self.expr(value, cx, reached, needs)).collect::<Vec<_>>();
+                application(&constructor(data, *tag), &args)
+            }
+            ExprKind::Field(record, _, index) => {
+                let Type::Data(data) = &record.ty else { unreachable!("checked record") };
+                let record = self.expr(record, cx, reached, needs);
+                format!("({} {record})", selector(data, 0, *index))
+            }
             ExprKind::Name(name) => cx.vars.iter().find(|(n, ..)| n == name).expect("checked name").2.clone(),
             ExprKind::Result => cx.result.expect("`result` is only used in `ensures`").to_string(),
             ExprKind::Not(a) => format!("(not {})", self.expr(a, cx, reached, needs)),
@@ -398,6 +457,39 @@ impl<'a> Translation<'a> {
             self.setup.push_str(&format!("(assert {})\n", fits(name)));
         }
     }
+
+    fn declare_data(&mut self, data: &DataType, declared: &mut HashSet<String>) {
+        fn dependency(ty: &Type) -> Option<&DataType> {
+            match ty {
+                Type::List(element) => dependency(element),
+                Type::Data(data) => Some(data),
+                _ => None,
+            }
+        }
+        if !declared.insert(data.name.clone()) { return; }
+        for field in data.dependencies().filter_map(dependency) {
+            self.declare_data(field, declared);
+        }
+        let ctor = |tag, fields: &[Param]| {
+            let mut out = constructor(data, tag);
+            for (i, field) in fields.iter().enumerate() {
+                out.push_str(&format!(" ({} {})", selector(data, tag, i), sort(&field.ty)));
+            }
+            format!("({out})")
+        };
+        let constructors = match &data.kind {
+            DataKind::Struct(fields) => ctor(0, fields),
+            DataKind::Enum(variants) => variants.iter().enumerate().map(|(tag, v)| ctor(tag, &v.fields)).collect::<Vec<_>>().join(" "),
+        };
+        self.setup.push_str(&format!("(declare-datatype d_{} ({constructors}))\n", data.name));
+    }
+}
+
+fn constructor(data: &DataType, tag: usize) -> String { format!("ctor_{}_{tag}", data.name) }
+fn selector(data: &DataType, tag: usize, index: usize) -> String { format!("field_{}_{tag}_{index}", data.name) }
+
+fn application(name: &str, args: &[String]) -> String {
+    if args.is_empty() { name.into() } else { format!("({name} {})", args.join(" ")) }
 }
 
 /// The name of a type in Z3. A decimal is the whole number of its units.
@@ -406,6 +498,9 @@ fn sort(ty: &Type) -> String {
         Type::Int | Type::Decimal(_) => "Int".into(),
         Type::Bool => "Bool".into(),
         Type::List(element) => format!("(Seq {})", sort(element)),
+        Type::Data(data) => format!("d_{}", data.name),
+        Type::Named(_) => unreachable!("resolved type"),
+        Type::Text => unreachable!("text is tested"),
     }
 }
 
@@ -516,8 +611,8 @@ impl Process {
         let answer = match reply.as_str() {
             "unsat" => Answer::Holds,
             "sat" if f.params.is_empty() => Answer::Suspect(Vec::new()),
-            "sat" if f.params.iter().any(|p| matches!(p.ty, Type::List(_))) => {
-                Answer::Unknown("Z3 found a possible counterexample containing a list; searching for a concrete input".into())
+            "sat" if f.params.iter().any(|p| matches!(p.ty, Type::List(_) | Type::Data(_))) => {
+                Answer::Unknown("Z3 found a possible counterexample containing a structured value; searching for a concrete input".into())
             }
             "sat" => {
                 let names: Vec<String> = f.params.iter().map(|p| format!("in_{}", p.name)).collect();
@@ -560,7 +655,7 @@ fn read_model(text: &str, f: &Function) -> Option<Vec<Value>> {
                 let n: BigInt = word.parse().ok()?;
                 Value::number(if negative { -n } else { n }, p.ty.places().expect("a number"))
             }
-            Type::List(_) => return None,
+            Type::List(_) | Type::Data(_) | Type::Named(_) | Type::Text => return None,
         });
     }
     words.next().is_none().then_some(input)

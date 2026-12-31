@@ -12,8 +12,11 @@ pub fn parse(file: &str, source: &str, project: &mut Project) -> Result<(), Prob
     let mut p = Parser { file, tokens: lex(file, source)?, at: 0, depth: 0 };
     p.skip_newlines();
     while *p.peek() != Tok::End {
-        let function = p.function()?;
-        project.functions.push(function);
+        if matches!(p.peek(), Tok::Word("struct" | "enum")) {
+            project.data_types.push(p.data_type()?);
+        } else {
+            project.functions.push(p.function()?);
+        }
         p.skip_newlines();
     }
     Ok(())
@@ -41,7 +44,7 @@ fn describe(tok: &Tok) -> String {
     match tok {
         Tok::Int(n) => format!("`{n}`"),
         Tok::Decimal(units, places) => format!("`{}`", show_decimal(units, *places)),
-        Tok::Text(t) => format!("the text \"{t}\""),
+        Tok::Text(t) => format!("the text {}", quoted(t)),
         Tok::Name(n) => format!("`{n}`"),
         Tok::Word(w) | Tok::Sym(w) => format!("`{w}`"),
         Tok::Newline => "the end of the line".into(),
@@ -120,6 +123,7 @@ impl Parser<'_> {
         match self.next() {
             Tok::Name(n) if n == "Int" => Ok(Type::Int),
             Tok::Name(n) if n == "Bool" => Ok(Type::Bool),
+            Tok::Name(n) if n == "Text" => Ok(Type::Text),
             Tok::Name(n) if n == "Decimal" => {
                 self.expect(Tok::Sym("("), "say how many digits follow the point, like `Decimal(2)`")?;
                 let places = self.places()?;
@@ -134,8 +138,50 @@ impl Parser<'_> {
                 self.depth -= 1;
                 Ok(Type::List(Box::new(element)))
             }
-            other => self.problem(pos, format!("{} is not a type", describe(&other)), "use `Int`, `Decimal(2)`, `Bool` or `List(Int)`"),
+            Tok::Name(name) => Ok(Type::Named(name)),
+            other => self.problem(pos, format!("{} is not a type", describe(&other)), "use `Int`, `Decimal(2)`, `Bool`, `List(Int)` or a type declared in the project"),
         }
+    }
+
+    fn data_type(&mut self) -> Parsed<DataType> {
+        let pos = self.pos();
+        let is_struct = self.next() == Tok::Word("struct");
+        let name = self.name("a type")?;
+        self.skip_newlines();
+        self.expect(Tok::Sym("{"), "put the members between braces")?;
+        self.skip_newlines();
+        let kind = if is_struct {
+            DataKind::Struct(self.fields("}")?)
+        } else {
+            let mut variants = Vec::new();
+            while !self.accept(Tok::Sym("}")) {
+                let name = self.name("an enum variant")?;
+                let fields = if self.accept(Tok::Sym("(")) { self.fields(")")? } else { Vec::new() };
+                variants.push(Variant { name, fields });
+                if !self.accept(Tok::Sym(",")) && !matches!(self.peek(), Tok::Newline | Tok::Sym("}")) {
+                    return self.problem(self.pos(), "Separate enum variants with a newline or comma", "start a new line before the next variant");
+                }
+                self.skip_newlines();
+            }
+            DataKind::Enum(variants)
+        };
+        Ok(DataType { name, kind, pos, file: self.file.to_string() })
+    }
+
+    fn fields(&mut self, close: &'static str) -> Parsed<Vec<Param>> {
+        let mut fields = Vec::new();
+        while !self.accept(Tok::Sym(close)) {
+            let pos = self.pos();
+            let name = self.name("a field")?;
+            self.expect(Tok::Sym(":"), "give the field a type, like `amount: Int`")?;
+            fields.push(Param { name, ty: self.ty()?, pos });
+            if !self.accept(Tok::Sym(",")) && !matches!(self.peek(), Tok::Newline) {
+                self.expect(Tok::Sym(close), "put a comma or newline between fields")?;
+                break;
+            }
+            self.skip_newlines();
+        }
+        Ok(fields)
     }
 
     fn places(&mut self) -> Parsed<u32> {
@@ -169,7 +215,7 @@ impl Parser<'_> {
         let (pos, start) = (self.pos(), self.at);
         if !self.accept(Tok::Word("fn")) {
             let found = describe(self.peek());
-            return self.problem(pos, format!("Expected a function but found {found}"), "a file contains functions only, and each one starts with `fn`");
+            return self.problem(pos, format!("Expected a function but found {found}"), "start a declaration with `fn`, `struct` or `enum`");
         }
         let name = self.name("a function")?;
         self.expect(Tok::Sym("("), "write the inputs in brackets, like `fn add(a: Int, b: Int) -> Int`")?;
@@ -201,7 +247,7 @@ impl Parser<'_> {
             }
         };
         let source: Vec<String> = self.tokens[start..self.at].iter().map(|(t, _)| describe(t)).collect();
-        Ok(Function { name, params, returns, requires, ensures, body, file: self.file.to_string(), pos, source: source.join(" "), calls: Vec::new(), missing_code: None, collection_rules: false })
+        Ok(Function { name, params, returns, requires, ensures, body, file: self.file.to_string(), pos, source: source.join(" "), ..Function::default() })
     }
 
     fn rule(&mut self) -> Parsed<Rule> {
@@ -216,6 +262,9 @@ impl Parser<'_> {
             self.expect(Tok::Sym(":"), "put `:` between the rule's name and its formula")?;
         }
         let expr = self.expr()?;
+        if *self.peek() == Tok::Sym("=>") {
+            return self.problem(self.pos(), "`=>` is not used in rules", "for \"greater or equal\" write `>=`; for \"whenever A, B\" write `A implies B`");
+        }
         if !matches!(self.peek(), Tok::Newline | Tok::Sym("{")) {
             let found = describe(self.peek());
             return self.problem(self.pos(), format!("This rule should have ended, but {found} follows it"), "put each rule on its own line; join conditions with `and` or `or`");
@@ -271,6 +320,7 @@ impl Parser<'_> {
             }
             Tok::Word("if") => self.if_stmt(),
             Tok::Word("for" | "while") => self.loop_stmt(),
+            Tok::Word("match") => self.match_stmt(),
             Tok::Word("push") => {
                 self.next();
                 self.expect(Tok::Sym("("), "write `push(list, value)`")?;
@@ -332,6 +382,37 @@ impl Parser<'_> {
             self.skip_newlines();
         }
         Ok(Stmt::Loop { range, invariants, body: self.block()?, pos })
+    }
+
+    fn match_stmt(&mut self) -> Parsed<Stmt> {
+        self.deeper()?;
+        let pos = self.pos();
+        self.next();
+        let value = self.expr()?;
+        self.skip_newlines();
+        self.expect(Tok::Sym("{"), "put the match arms inside braces")?;
+        let mut arms = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.accept(Tok::Sym("}")) { break; }
+            let pos = self.pos();
+            let enum_name = self.name("an enum type")?;
+            self.expect(Tok::Sym("."), "name the variant, like `Plan.Pro`")?;
+            let variant = self.name("a variant")?;
+            let mut bindings = Vec::new();
+            if self.accept(Tok::Sym("(")) {
+                while *self.peek() != Tok::Sym(")") {
+                    bindings.push(self.name("a variant field binding")?);
+                    if !self.accept(Tok::Sym(",")) { break; }
+                }
+                self.expect(Tok::Sym(")"), "close the variant with `)`")?;
+            }
+            self.expect(Tok::Sym("=>"), "put `=>` before the arm body")?;
+            let body = self.block()?;
+            arms.push(Arm { enum_name, variant, bindings, types: Vec::new(), tag: 0, body, pos });
+        }
+        self.depth -= 1;
+        Ok(Stmt::Match { value, arms, pos })
     }
 
     // Expressions, weakest first: implies, or, and, not, comparison, + -, * / %, minus sign.
@@ -440,12 +521,25 @@ impl Parser<'_> {
         if !self.accept(Tok::Sym("-")) {
             let mut item = self.atom()?;
             let before = self.depth;
-            while self.accept(Tok::Sym("[")) {
+            while matches!(self.peek(), Tok::Sym("[" | ".")) {
                 self.deeper()?;
                 let pos = self.pos();
-                let index = self.expr()?;
-                self.expect(Tok::Sym("]"), "close the index with `]`")?;
-                item = Expr::new(ExprKind::Index(Box::new(item), Box::new(index)), pos);
+                let kind = if self.accept(Tok::Sym("[")) {
+                    let index = self.expr()?;
+                    self.expect(Tok::Sym("]"), "close the index with `]`")?;
+                    ExprKind::Index(Box::new(item), Box::new(index))
+                } else {
+                    self.next();
+                    let name = self.name("a struct field or enum variant")?;
+                    match &item.kind {
+                        ExprKind::Name(ty) if name.starts_with(|c: char| c.is_ascii_uppercase()) => {
+                            let args = if self.accept(Tok::Sym("(")) { self.list(")")? } else { Vec::new() };
+                            ExprKind::MakeVariant(ty.clone(), name, args, 0)
+                        }
+                        _ => ExprKind::Field(Box::new(item), name, 0),
+                    }
+                };
+                item = Expr::new(kind, pos);
             }
             self.depth = before;
             return Ok(item);
@@ -469,6 +563,7 @@ impl Parser<'_> {
         let pos = self.pos();
         let kind = match self.next() {
             Tok::Int(n) => ExprKind::Int(n),
+            Tok::Text(text) => ExprKind::Text(text),
             Tok::Decimal(units, places) => ExprKind::Decimal(units, places),
             Tok::Word("round") => self.round()?,
             Tok::Sym("[") => ExprKind::List(self.list("]")?),
@@ -493,7 +588,25 @@ impl Parser<'_> {
             Tok::Word("false") => ExprKind::Bool(false),
             Tok::Word("result") => ExprKind::Result,
             Tok::Name(name) => {
-                if self.accept(Tok::Sym("(")) { ExprKind::Call(name, self.list(")")?) } else { ExprKind::Name(name) }
+                if self.accept(Tok::Sym("(")) {
+                    ExprKind::Call(name, self.list(")")?)
+                } else if self.start_of_record() {
+                    self.next();
+                    let mut fields = Vec::new();
+                    loop {
+                        self.skip_newlines();
+                        if self.accept(Tok::Sym("}")) { break; }
+                        let field = self.name("a struct field")?;
+                        self.expect(Tok::Sym(":"), "put `:` before the field value")?;
+                        fields.push((field, self.expr()?));
+                        if !self.accept(Tok::Sym(",")) && !matches!(self.peek(), Tok::Newline | Tok::Sym("}")) {
+                            return self.problem(self.pos(), "Separate struct fields with a comma or newline", "add `,` before the next field");
+                        }
+                    }
+                    ExprKind::MakeRecord(name, fields)
+                } else {
+                    ExprKind::Name(name)
+                }
             }
             Tok::Sym("(") => {
                 let inner = self.expr()?;
@@ -505,6 +618,13 @@ impl Parser<'_> {
             }
         };
         Ok(Expr::new(kind, pos))
+    }
+
+    fn start_of_record(&self) -> bool {
+        if *self.peek() != Tok::Sym("{") { return false; }
+        let after = self.tokens[self.at + 1..].iter().filter(|(token, _)| *token != Tok::Newline);
+        let mut after = after.map(|(token, _)| token);
+        matches!((after.next(), after.next()), (Some(Tok::Name(_)), Some(Tok::Sym(":"))))
     }
 
     /// Values separated by commas, up to and including the closing bracket.

@@ -15,7 +15,10 @@ pub enum Value {
     /// 1.50 is 150 units with 2 places.
     Decimal(BigInt, u32),
     Bool(bool),
+    Text(String),
     List(Vec<Value>),
+    Record { name: String, fields: Vec<(String, Value)> },
+    Variant { name: String, variant: String, tag: usize, fields: Vec<Value> },
 }
 
 impl Value {
@@ -35,6 +38,8 @@ impl Value {
     pub fn fits(&self) -> bool {
         match self {
             Value::List(items) => items.iter().all(Value::fits),
+            Value::Record { fields, .. } => fields.iter().all(|(_, item)| item.fits()),
+            Value::Variant { fields, .. } => fields.iter().all(Value::fits),
             _ => self.units().is_none_or(|n| n.to_i64().is_some()),
         }
     }
@@ -46,6 +51,7 @@ impl fmt::Display for Value {
             Value::Int(n) => write!(f, "{n}"),
             Value::Decimal(units, places) => f.write_str(&show_decimal(units, *places)),
             Value::Bool(b) => write!(f, "{b}"),
+            Value::Text(text) => f.write_str(&quoted(text)),
             Value::List(items) => {
                 f.write_str("[")?;
                 for (i, item) in items.iter().enumerate() {
@@ -53,6 +59,26 @@ impl fmt::Display for Value {
                     write!(f, "{item}")?;
                 }
                 f.write_str("]")
+            }
+            Value::Record { name, fields } => {
+                write!(f, "{name} {{ ")?;
+                for (i, (name, value)) in fields.iter().enumerate() {
+                    if i > 0 { f.write_str(", ")?; }
+                    write!(f, "{name}: {value}")?;
+                }
+                f.write_str(" }")
+            }
+            Value::Variant { name, variant, fields, .. } => {
+                write!(f, "{name}.{variant}")?;
+                if !fields.is_empty() {
+                    f.write_str("(")?;
+                    for (i, value) in fields.iter().enumerate() {
+                        if i > 0 { f.write_str(", ")?; }
+                        write!(f, "{value}")?;
+                    }
+                    f.write_str(")")?;
+                }
+                Ok(())
             }
         }
     }
@@ -75,7 +101,7 @@ impl fmt::Display for StopKind {
             StopKind::DivideByZero => "something is divided by zero",
             StopKind::NotAllowed => "a function is called with inputs that its `requires` rules out",
             StopKind::LoopLimit => "execution reached the loop iteration limit",
-            StopKind::OutOfRange => "a list index is out of range",
+            StopKind::OutOfRange => "an index is out of range",
         })
     }
 }
@@ -132,14 +158,16 @@ pub fn fill_in(f: &Function, rule: &Expr, args: &[Value]) -> Expr {
     fn mentions_result(e: &Expr) -> bool {
         match &e.kind {
             ExprKind::Result => true,
-            ExprKind::Int(_) | ExprKind::Decimal(..) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::Call(..) => false,
+            ExprKind::Int(_) | ExprKind::Decimal(..) | ExprKind::Bool(_) | ExprKind::Text(_) | ExprKind::Name(_) | ExprKind::Call(..) => false,
             ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Round(a, ..) | ExprKind::Widen(a) => mentions_result(a),
             ExprKind::Arith(_, a, b) | ExprKind::And(a, b) | ExprKind::Or(a, b) | ExprKind::Implies(a, b) => {
                 mentions_result(a) || mentions_result(b)
             }
             ExprKind::Compare(a, rest) => mentions_result(a) || rest.iter().any(|(_, e)| mentions_result(e)),
             ExprKind::List(items) => items.iter().any(mentions_result),
-            ExprKind::Len(list) => mentions_result(list),
+            ExprKind::MakeRecord(_, fields) => fields.iter().any(|(_, value)| mentions_result(value)),
+            ExprKind::MakeVariant(_, _, fields, _) => fields.iter().any(mentions_result),
+            ExprKind::Len(list) | ExprKind::Field(list, ..) => mentions_result(list),
             ExprKind::Index(list, item) | ExprKind::Append(list, item) | ExprKind::Across { list, body: item, .. } => {
                 mentions_result(list) || mentions_result(item)
             }
@@ -152,7 +180,8 @@ pub fn fill_in(f: &Function, rule: &Expr, args: &[Value]) -> Expr {
                 Ok(Value::Int(n)) => make(ExprKind::Int(n)),
                 Ok(Value::Decimal(units, places)) => make(ExprKind::Decimal(units, places)),
                 Ok(Value::Bool(b)) => make(ExprKind::Bool(b)),
-                Ok(Value::List(_)) | Err(_) => e.clone(),
+                Ok(Value::Text(text)) => make(ExprKind::Text(text)),
+                Ok(Value::List(_) | Value::Record { .. } | Value::Variant { .. }) | Err(_) => e.clone(),
             };
         }
         let mut sub = |e: &Expr| Box::new(go(env, e));
@@ -235,6 +264,15 @@ impl<'a> Env<'a> {
                     if let Some(returned) = self.run_loop(range, invariants, body, *pos)? {
                         return Ok(Some(returned));
                     }
+                }
+                Stmt::Match { value, arms, .. } => {
+                    let Value::Variant { tag, fields, .. } = self.eval(value)? else { unreachable!("match needs an enum") };
+                    let arm = arms.iter().find(|arm| arm.tag == tag).expect("match is exhaustive");
+                    let outer = self.vars.len();
+                    self.vars.extend(arm.bindings.iter().map(|name| Cow::Borrowed(name.as_str())).zip(fields));
+                    let returned = self.block(&arm.body)?;
+                    self.vars.truncate(outer);
+                    if returned.is_some() { return Ok(returned); }
                 }
                 Stmt::Return { value, pos } => return Ok(Some(Returned { value: self.eval(value)?, pos: *pos })),
             }
@@ -395,14 +433,36 @@ impl<'a> Env<'a> {
         Ok(match &e.kind {
             ExprKind::Int(n) => Value::Int(n.clone()),
             ExprKind::Bool(b) => Value::Bool(*b),
+            ExprKind::Text(text) => Value::Text(text.clone()),
             ExprKind::List(items) => Value::List(items.iter().map(|item| self.eval(item)).collect::<Result<_, _>>()?),
-            ExprKind::Len(list) => Value::Int(self.list(list)?.len().into()),
+            ExprKind::MakeRecord(name, fields) => Value::Record { name: name.clone(),
+                fields: fields.iter().map(|(name, value)| Ok((name.clone(), self.eval(value)?))).collect::<Result<_, Stop>>()? },
+            ExprKind::MakeVariant(name, variant, fields, tag) => Value::Variant { name: name.clone(), variant: variant.clone(), tag: *tag,
+                fields: fields.iter().map(|value| self.eval(value)).collect::<Result<_, _>>()? },
+            ExprKind::Field(record, _, index) => {
+                let Value::Record { fields, .. } = self.eval(record)? else { unreachable!("checked struct") };
+                fields.into_iter().nth(*index).expect("checked field").1
+            }
+            ExprKind::Len(list) => {
+                let len = match self.eval(list)? {
+                    Value::List(items) => items.len(),
+                    Value::Text(text) => text.chars().count(),
+                    _ => unreachable!("checked length operand"),
+                };
+                Value::Int(len.into())
+            }
             ExprKind::Index(list, index) => {
-                let items = self.list(list)?;
+                let items = self.eval(list)?;
                 let index = self.units(index)?;
-                match index.to_usize().and_then(|index| items.get(index)) {
-                    Some(item) => item.clone(),
-                    None => return self.stop(StopKind::OutOfRange, e, format!("index {index} is out of range for a list of length {}", items.len())),
+                let index_value = index.to_usize();
+                let (value, len) = match items {
+                    Value::List(items) => (index_value.and_then(|i| items.get(i).cloned()), items.len()),
+                    Value::Text(text) => (index_value.and_then(|i| text.chars().nth(i)).map(|c| Value::Text(c.to_string())), text.chars().count()),
+                    _ => unreachable!("checked index operand"),
+                };
+                match value {
+                    Some(item) => item,
+                    None => return self.stop(StopKind::OutOfRange, e, format!("index {index} is out of range for a value of length {len}")),
                 }
             }
             ExprKind::Append(list, item) => {

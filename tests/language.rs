@@ -201,7 +201,7 @@ fn mistakes_are_explained() {
         ("fn f(a: Int) -> Int\n  ensures 0 < result > a\n{ return a }".into(), "cannot be chained", "join two comparisons"),
         ("fn f(a: Int) -> Int\n  ensures a => 1\n{ return a }".into(), "`=>`", "implies"),
         ("fn f(a: Int) -> Int\n  ensures \"\": a > 1\n{ return a }".into(), "empty name", "describe the rule"),
-        ("let x = 1".into(), "Expected a function", "starts with `fn`"),
+        ("let x = 1".into(), "Expected a function", "start a declaration"),
     ] {
         let said = mistake(&source);
         assert!(said.contains(message) && said.contains(fix), "for:\n{source}\nKavach said:\n{said}");

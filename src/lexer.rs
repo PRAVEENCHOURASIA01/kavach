@@ -19,18 +19,16 @@ pub enum Tok {
 const WORDS: &[&str] = &[
     "fn", "requires", "ensures", "let", "var", "if", "else", "return", "and", "or", "not",
     "implies", "true", "false", "result", "round", "for", "in", "while", "invariant", "all", "any",
-    "sum", "len", "push",
+    "sum", "len", "push", "struct", "enum", "match",
 ];
 
 /// Part of the language plan, but not in this version yet.
-const LATER: &[&str] = &[
-    "struct", "enum", "match", "decreases", "Text",
-];
+const LATER: &[&str] = &["decreases"];
 
 // Longest first, so `<=` is not read as `<` then `=`.
 const SYMBOLS: &[&str] = &[
-    "->", "..", "==", "!=", "<=", ">=", "<", ">", "=", "+", "-", "*", "/", "%", "(", ")", "{", "}", ",",
-    ":", "[", "]",
+    "->", "=>", "..", "==", "!=", "<=", ">=", "<", ">", "=", "+", "-", "*", "/", "%", "(", ")", "{", "}", ",",
+    ":", "[", "]", ".",
 ];
 
 /// Habits from other languages, and what to write instead.
@@ -42,7 +40,6 @@ const HABITS: &[(&str, &str, &str)] = &[
     ("-=", "`-=` is not used in Kavach", "write `x = x - ...`"),
     ("*=", "`*=` is not used in Kavach", "write `x = x * ...`"),
     ("/=", "`/=` is not used in Kavach", "write `x = x / ...`"),
-    ("=>", "`=>` is not used in this version of Kavach", "for \"greater or equal\" write `>=`; for \"whenever A, B\" write `A implies B`"),
     ("/*", "Block comments are not used in Kavach", "start each comment line with `//`"),
     (";", "Kavach does not use semicolons", "remove `;` and put each statement on its own line"),
     ("!", "`!` is not used in Kavach", "write `not`"),
@@ -139,13 +136,22 @@ pub fn lex(file: &str, source: &str) -> Result<Vec<(Tok, Pos)>, Problem> {
         } else if c == '"' {
             end += 1;
             while end < chars.len() && chars[end] != '"' && chars[end] != '\n' {
+                if chars[end] == '\\' && chars.get(end + 1).is_some_and(|ch| *ch != '\n') {
+                    end += 1;
+                }
                 end += 1;
             }
             if chars.get(end) != Some(&'"') {
                 return Err(problem(start, "This text has no closing quote".into(), "add `\"` before the end of the line"));
             }
             end += 1;
-            Tok::Text(chars[i + 1..end - 1].iter().collect())
+            let raw: String = chars[i..end].iter().collect();
+            let text: String = serde_json::from_str(&raw).map_err(|_| problem(start,
+                "This text uses an invalid escape or a raw control character".into(), "use JSON string escapes like `\\n`, `\\t`, `\\\"` or `\\\\`"))?;
+            if text.chars().any(is_deceptive) {
+                return Err(problem(start, "This text decodes to an invisible or control character".into(), "remove the character from the quoted text"));
+            }
+            Tok::Text(text)
         } else if let Some((_, message, fix)) = HABITS.iter().find(|(s, ..)| rest_starts(s) && !(*s == "!" && rest_starts("!="))) {
             return Err(problem(start, message.to_string(), fix));
         } else if let Some(sym) = SYMBOLS.iter().find(|s| rest_starts(s)) {
