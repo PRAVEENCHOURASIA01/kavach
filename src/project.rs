@@ -43,7 +43,7 @@ fn find(folder: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
         }
         if kind.is_dir() {
             find(&path, files)?;
-        } else if path.extension().is_some_and(|e| e == "kav") {
+        } else if kind.is_file() && path.extension().is_some_and(|e| e == "kav") {
             files.push(path);
         }
     }

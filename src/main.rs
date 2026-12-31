@@ -13,6 +13,8 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
 
+mod mcp;
+
 const HELP: &str = "\
 Kavach checks code against rules that a person approved.
 
@@ -21,6 +23,7 @@ Kavach checks code against rules that a person approved.
   kavach check [folder] --fresh    the same, without reusing saved results
   kavach approve [folder]          read and lock contracts (needs your passphrase)
   kavach review [folder]           review approvals, results and weak contracts
+  kavach mcp [folder]              serve the language guide and checker over stdio
   kavach run <folder> <function> [inputs]
                                    run the compiled program, like
                                    kavach run examples/ship ship 5 3 1
@@ -81,6 +84,7 @@ fn command() -> End {
         }
         (Some("approve"), []) => run_approve(folder).unwrap_or_else(End::Error),
         (Some("review"), [] | ["--fresh"]) => run_check(folder, false, flags.contains(&"--fresh"), true),
+        (Some("mcp"), []) => run_mcp(folder),
         _ => End::Error(format!("Kavach does not understand `{}`.\n\n{HELP}", args.join(" "))),
     }
 }
@@ -109,10 +113,40 @@ fn run_check(folder: &Path, json: bool, fresh: bool, review: bool) -> End {
         Ok(project) => project,
         Err(end) => return end,
     };
-    let keys = match Keys::of_this_person() {
-        Ok(keys) => keys,
+    let report = match check_report(folder, &project, fresh, review, start) {
+        Ok(report) => report,
         Err(e) => return End::Error(e),
     };
+    if review {
+        print!("{}", report.review(&project));
+    } else if json {
+        println!("{:#}", report.json());
+    } else {
+        print!("{}", report.text(std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()));
+    }
+    if report.ok() { End::Passed } else { End::NotPassed }
+}
+
+fn run_mcp(folder: &Path) -> End {
+    let check = |fresh| {
+        let start = Instant::now();
+        match project::load(folder) {
+            Ok(project) => match check_report(folder, &project, fresh, false, start) {
+                Ok(report) => report.json(),
+                Err(error) => serde_json::json!({"ok": false, "error": error}),
+            },
+            Err(LoadError::Code(problems)) => problems_json(&problems),
+            Err(LoadError::Folder(error)) => serde_json::json!({"ok": false, "error": error}),
+        }
+    };
+    match mcp::serve(check) {
+        Ok(()) => End::Passed,
+        Err(error) => End::Error(format!("MCP connection ended: {error}")),
+    }
+}
+
+fn check_report(folder: &Path, project: &Project, fresh: bool, review: bool, start: Instant) -> Result<Report, String> {
+    let keys = Keys::of_this_person()?;
     let lock = approval::read_lock(folder, &keys);
     let contracts = lock.contracts();
     let missing = approval::missing(&contracts, &project.functions).into_iter().map(|(n, a)| (n.clone(), a.clone())).collect();
@@ -127,7 +161,7 @@ fn run_check(folder: &Path, json: bool, fresh: bool, review: bool) -> End {
             None
         }
     };
-    let results = check::check_all(&project, skip, &mut saved);
+    let results = check::check_all(project, skip, &mut saved);
     saved.save();
     let mut functions: Vec<Checked> = Vec::new();
     for (f, results) in project.functions.iter().cloned().zip(results) {
@@ -138,15 +172,7 @@ fn run_check(folder: &Path, json: bool, fresh: bool, review: bool) -> End {
     // In the order a person reads them, not the order they call each other.
     functions.sort_by(|a, b| (&a.function.file, a.function.pos.line).cmp(&(&b.function.file, b.function.pos.line)));
     let lock_problem = if let Lock::Untrusted(why) = lock { Some(why) } else { None };
-    let report = Report { functions, missing, lock_problem, key: keys.code(), time: start.elapsed() };
-    if review {
-        print!("{}", report.review(&project));
-    } else if json {
-        println!("{:#}", report.json());
-    } else {
-        print!("{}", report.text(std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()));
-    }
-    if report.ok() { End::Passed } else { End::NotPassed }
+    Ok(Report { functions, missing, lock_problem, key: keys.code(), time: start.elapsed() })
 }
 
 fn run_function(words: &[String]) -> Result<End, String> {

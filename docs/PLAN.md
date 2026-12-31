@@ -1,7 +1,7 @@
 # Kavach plan
 
 Status: approved on 2026-12-31, with stop-on-overflow and a passphrase for `approve`.
-Steps 1 to 7 of [the order of work](#7-order-of-work) are built. The [README](../README.md) says what works today.
+Steps 1 to 8 of [the order of work](#7-order-of-work) are built. The [README](../README.md) says what works today.
 
 ## 1. The language in three programs
 
@@ -181,7 +181,7 @@ Each step ends with passing tests and a working tool.
 5. **Done.** Loops, lists, and the `split_payment` fixture. Loops and collection rules (`all`, `any`, `sum`) are tested. Z3 handles list indexing, length, and simple list operations.
 6. **Done.** Structs, enums, exhaustive `match`, and text. Text uses Unicode scalar indices and is tested only.
 7. **Done.** Weak contracts and `review`.
-8. MCP server, without `approve`.
+8. **Done.** Project-scoped MCP server with the language guide and checker.
 9. Evaluation, 10,000-line test, docs, clean-machine install test.
 
 ## 8. Decisions made
