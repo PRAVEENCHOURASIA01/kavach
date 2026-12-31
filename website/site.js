@@ -31,30 +31,65 @@ function draw() {
 draw()
 window.addEventListener('resize', draw)
 
-const steps = [
-  ['Failed', '#ff897f', 'For 0.01 split in two, the function returned [0.01, 0.01]. The payments add up to 0.02. Expected 0.01.', 'See the repair ›',
-   '<em>let</em> base = round(total / parts, 2, <mark>half_up</mark>)\n<em>for</em> i in 0..parts {\n  push(payments, base)\n}'],
-  ['Tested', '#76e6ae', 'The repaired function returned [0.01, 0.00]. All rules passed on 10,000 inputs. WebAssembly matched the interpreter on every one.', 'Try weakening the rule ›',
-   '<em>let</em> base = round(total / parts, 2, <mark>down</mark>)\n<em>var</em> remaining = total - base * parts\n<em>for</em> i in 0..parts {\n  <em>if</em> remaining > 0.00 {\n    push(payments, base + 0.01)\n    remaining = remaining - 0.01\n  } <em>else</em> {\n    push(payments, base)\n  }\n}'],
-  ['Not checked', '#ffd992', 'Kavach blocked the unsigned rule change. A nonnegative sum would allow overcharging. Restore the approved rule or request human review.', 'Restart demo ›',
-   '<mark>− sum(payment in result: payment) == total</mark>\n+ sum(payment in result: payment) >= 0']
-]
-const tabs = document.querySelectorAll('.tabs button')
-function show(index) {
-  const [label, color, description, action, snippet] = steps[index]
-  tabs.forEach((tab, i) => tab.setAttribute('aria-pressed', i === index))
+const editor = document.querySelector('#editor')
+const tabs = [...document.querySelectorAll('.tabs button')]
+const examples = [editor.defaultValue, document.querySelector('#repair').content.textContent, 'fn double(n: Int) -> Int\n  requires 0 <= n <= 1000\n  ensures result == n * 2\n{ return n + 1 }']
+const drafts = examples.slice()
+const run = document.querySelector('#run')
+let current = 0
+let worker
+let timer
+
+function display(label, detail = '') {
+  clearTimeout(timer)
+  worker?.terminate()
+  worker = null
+  run.textContent = 'Run check'
   const status = document.querySelector('#status')
   status.textContent = label
-  status.style.color = color
-  document.querySelector('#detail').textContent = description
-  document.querySelector('#code').innerHTML = '<em>fn</em> split_payment(…)\n  <em>ensures</em> "payments add up to the invoice total":\n' +
-    (index === 2 ? snippet : '    sum(payment in result: payment) == total\n\n' + snippet)
-  const next = document.querySelector('#next')
-  next.textContent = action
-  next.onclick = () => show((index + 1) % steps.length)
+  status.style.color = ({Failed:'#ff897f', Tested:'#76e6ae', 'Not checked':'#ffd992'})[label] || '#eff4ff'
+  const output = document.querySelector('#detail')
+  output.textContent = detail.trim()
+  output.scrollTop = 0
 }
-tabs.forEach((button, index) => button.onclick = () => show(index))
-show(0)
+
+function verify() {
+  display('Checking…', 'Generating inputs and comparing the interpreter with WebAssembly.')
+  run.textContent = 'Cancel'
+  const task = new Worker('worker.js')
+  worker = task
+  task.onmessage = ({data}) => {
+    if (worker !== task) return
+    const [label, ...lines] = data.split('\n')
+    display(label, lines.join('\n'))
+  }
+  task.onerror = () => {
+    if (worker === task) display('Not checked', 'The checker stopped unexpectedly. Retry or simplify the program.')
+  }
+  timer = setTimeout(() => display('Not checked', 'Time limit reached. Try a smaller input range or fewer loops.'), 30000)
+  task.postMessage(editor.value)
+}
+run.onclick = () => worker ? display('Cancelled') : verify()
+editor.oninput = () => {
+  drafts[current] = editor.value
+  display('Edited', 'Run check to test this version.')
+}
+editor.onkeydown = event => {
+  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') verify()
+}
+function selectExample(index) {
+  current = index
+  tabs.forEach((tab, i) => tab.setAttribute('aria-pressed', i === index))
+  editor.value = drafts[index]
+  editor.scrollTop = 0
+  verify()
+}
+tabs.forEach((tab, index) => tab.onclick = () => selectExample(index))
+document.querySelector('#reset').onclick = () => {
+  drafts[current] = examples[current]
+  selectExample(current)
+}
+verify()
 document.querySelector('#copy').onclick = async function () {
   const commands = document.querySelector('#commands')
   try {

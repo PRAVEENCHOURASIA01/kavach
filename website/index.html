@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Kavach — Check AI-written code</title>
 <meta name="description" content="Review the rules. Kavach checks AI-written code against approved contracts and tests the compiled WebAssembly.">
-<link rel="stylesheet" href="style.css">
-<script defer src="site.js"></script>
+<link rel="stylesheet" href="style.css?v=2">
+<script defer src="site.js?v=2"></script>
 </head>
 <body>
 <header><nav>
@@ -24,13 +24,54 @@
 </div>
 </section>
 <section id="demo" class="panel">
-<div class="bar"><b><i></i> Invoice calculator</b><div class="tabs"><button aria-pressed="true">Bug</button><button aria-pressed="false">Repair</button><button aria-pressed="false">Rule change</button></div></div>
+<div class="bar"><b><i></i> Kavach playground</b>
+<div class="tabs"><button aria-pressed="true">Invoice bug</button><button aria-pressed="false">Repair</button><button aria-pressed="false">Custom</button></div></div>
 <div class="split">
-<div><small>split.kav</small><pre id="code"></pre></div>
-<div aria-live="polite"><small>kavach check</small><h3 id="status"></h3><p id="detail"></p><button id="next"></button></div>
+<div><label for="editor">editor.kav</label><textarea id="editor" spellcheck="false" autocapitalize="off" autocomplete="off">fn split_payment(total: Decimal(2), parts: Int) -&gt; List(Decimal(2))
+  requires 0 &lt;= total &lt;= 1000000.00
+  requires 1 &lt;= parts &lt;= 120
+  ensures &quot;one payment per part&quot;: len(result) == parts
+  ensures &quot;payments add up to the invoice total&quot;: sum(payment in result: payment) == total
+  ensures &quot;each payment is the base or one cent higher&quot;: all(payment in result: payment == round(total / parts, 2, down) or payment == round(total / parts, 2, down) + 0.01)
+{
+  let base = round(total / parts, 2, half_up)
+  var payments: List(Decimal(2)) = []
+  for i in 0..parts
+    invariant len(payments) == i
+  {
+    push(payments, base)
+  }
+  return payments
+}
+</textarea>
+<template id="repair">fn split_payment(total: Decimal(2), parts: Int) -&gt; List(Decimal(2))
+  requires 0 &lt;= total &lt;= 1000000.00
+  requires 1 &lt;= parts &lt;= 120
+  ensures &quot;one payment per part&quot;: len(result) == parts
+  ensures &quot;payments add up to the invoice total&quot;: sum(payment in result: payment) == total
+  ensures &quot;each payment is the base or one cent higher&quot;: all(payment in result: payment == round(total / parts, 2, down) or payment == round(total / parts, 2, down) + 0.01)
+{
+  let base = round(total / parts, 2, down)
+  var remaining = total - base * parts
+  var payments: List(Decimal(2)) = []
+  for i in 0..parts
+    invariant len(payments) == i
+  {
+    if remaining &gt; 0.00 {
+      push(payments, base + 0.01)
+      remaining = remaining - 0.01
+    } else {
+      push(payments, base)
+    }
+  }
+  return payments
+}
+</template>
+<div class="controls"><button id="run" class="pill">Run check</button><button id="reset">Reset example</button></div></div>
+<div><small>kavach check</small><h3 id="status" role="status">Ready</h3><pre id="detail" tabindex="0"></pre></div>
 </div>
 </section>
-<div class="caption">Recorded demo · Split a one-cent invoice into two payments.</div>
+<div class="caption">Runs locally in your browser · Generated tests and WebAssembly comparison · Use the CLI for Z3 proofs and signed approvals.</div>
 <section class="story">
 <h2>What did Kavach check?</h2>
 <div class="cards">

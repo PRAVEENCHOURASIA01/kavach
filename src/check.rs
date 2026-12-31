@@ -1,13 +1,20 @@
 //! Decides the result of every rule.
 
 use crate::ast::*;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::saved::{Keys, Saved};
 use crate::inputs::{Inputs, shrink, size};
 use crate::interp::{Returned, Stop, StopKind, Value, fill_in, holds, observe, run};
-use crate::solver::{self, Answer, Answers};
-use crate::wasm::{Binary, Ending, Program, compile};
+use crate::solver::{Answer, Answers};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::solver;
+use crate::wasm::{Ending, Program};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::wasm::{Binary, compile};
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Mutex, OnceLock};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The built-in rule that every function has.
@@ -135,6 +142,7 @@ struct Tried {
 
 /// Check every function, several at a time. `skip` can give a reason not to
 /// check one. The results are in the same order as the functions.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn check_all(project: &Project, skip: impl Fn(&Function) -> Option<String> + Sync, saved: &mut Saved) -> Vec<Results> {
     let binary = OnceLock::new();
     let keys = Keys::new(project, saved.tools());
@@ -166,6 +174,7 @@ pub fn check_all(project: &Project, skip: impl Fn(&Function) -> Option<String> +
 }
 
 /// Use whatever saved work still applies, and do the rest.
+#[cfg(not(target_arch = "wasm32"))]
 fn check_one(project: &Project, f: &Function, program: &mut Option<Program>, binary: &OnceLock<Binary>, saved: &Saved, keys: &Keys, news: &Mutex<Saved>) -> Results {
     if let Some(mut results) = saved.results(keys, f) {
         results.cache_hit = true;
@@ -187,7 +196,7 @@ fn check_one(project: &Project, f: &Function, program: &mut Option<Program>, bin
 
 /// A caller is checked against the contracts of the functions it calls, so its
 /// result is only as good as theirs.
-fn rely_on_called_functions(project: &Project, results: &mut [Results]) {
+pub(crate) fn rely_on_called_functions(project: &Project, results: &mut [Results]) {
     for (i, f) in project.functions.iter().enumerate() {
         if results[i].rank() == 1 && f.missing_code.is_some() {
             continue;
@@ -272,11 +281,12 @@ fn difference(project: &Project, f: &Function, program: &mut Program, input: Vec
 }
 
 /// Check one function on its own. `program` is the compiled form of the project.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn check(project: &Project, f: &Function, program: &mut Program) -> Results {
     check_with(project, f, program, f.missing_code.is_none().then(|| solver::ask(project, f)).as_ref())
 }
 
-fn check_with(project: &Project, f: &Function, program: &mut Program, answers: Option<&Answers>) -> Results {
+pub(crate) fn check_with(project: &Project, f: &Function, program: &mut Program, answers: Option<&Answers>) -> Results {
     if f.body.is_none() {
         return not_checked(f, "no code has been written yet");
     }
